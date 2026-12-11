@@ -7,7 +7,7 @@ import pandas as pd
 records = []
 for tissue, datasets in snakemake.config['tissues'].items():
     for dataset in datasets:
-        path = Path(snakemake.config['version']) / dataset / 'qc/rna_to_geno_summary.tsv'
+        path = Path(snakemake.config['version']) / 'qc' / dataset / 'rna_to_geno_summary.tsv'
         frame = pd.read_csv(path, sep='\t', dtype={'RNA_ID': str, 'top_simil_ID': str,
                                                   'next_simil_ID': str})
         frame.insert(0, 'dataset', dataset)

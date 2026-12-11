@@ -1,15 +1,15 @@
 rule tensorqtl_cis_nominal:
     """Get summary statistics for all tested cis-window SNPs per gene."""
     input:
-        geno = multiext("{version}/{tissue}/geno", ".bed", ".bim", ".fam"),
-        bed = "{version}/{tissue}/phenos/output/{modality}.bed.gz",
-        bedi = "{version}/{tissue}/phenos/output/{modality}.bed.gz.tbi",
-        covar = "{version}/{tissue}/pheast/intermediate/covar/{modality}.covar.tsv"
+        geno = multiext("{version}/geno/{tissue}/geno", ".bed", ".bim", ".fam"),
+        bed = "{version}/pantry/pheast/{tissue}/intermediate/selected_phenotypes/{modality}.bed.gz",
+        bedi = "{version}/pantry/pheast/{tissue}/intermediate/selected_phenotypes/{modality}.bed.gz.tbi",
+        covar = "{version}/pantry/pheast/{tissue}/intermediate/covar/{modality}.covar.tsv"
     output:
-        expand("{{version}}/{{tissue}}/nominal-{{modality}}/{{tissue}}.{{modality}}.cis_qtl_pairs.chr{chrn}.parquet", chrn=range(1, 21))
+        expand("{{version}}/qtl_extra/{{tissue}}/nominal-{{modality}}/{{tissue}}.{{modality}}.cis_qtl_pairs.chr{chrn}.parquet", chrn=range(1, 21))
     params:
-        geno_prefix = "{version}/{tissue}/geno",
-        outdir = "{version}/{tissue}/nominal-{modality}",
+        geno_prefix = "{version}/geno/{tissue}/geno",
+        outdir = "{version}/qtl_extra/{tissue}/nominal-{modality}",
         out_prefix = "{tissue}.{modality}",
     resources:
         mem_mb = 32000,
@@ -30,15 +30,15 @@ rule tensorqtl_cis_nominal:
 rule tensorqtl_trans:
     """Map trans-eQTLs (without significance testing)."""
     input:
-        geno = multiext("{version}/{tissue}/geno", ".bed", ".bim", ".fam"),
-        bed = "{version}/{tissue}/phenos/output/{modality}.bed.gz",
-        bedi = "{version}/{tissue}/phenos/output/{modality}.bed.gz.tbi",
-        covar = "{version}/{tissue}/pheast/intermediate/covar/{modality}.covar.tsv"
+        geno = multiext("{version}/geno/{tissue}/geno", ".bed", ".bim", ".fam"),
+        bed = "{version}/pantry/pheast/{tissue}/intermediate/selected_phenotypes/{modality}.bed.gz",
+        bedi = "{version}/pantry/pheast/{tissue}/intermediate/selected_phenotypes/{modality}.bed.gz.tbi",
+        covar = "{version}/pantry/pheast/{tissue}/intermediate/covar/{modality}.covar.tsv"
     output:
-        "{version}/{tissue}/{tissue}.{modality}.trans_qtl_pairs.txt.gz"
+        "{version}/qtl_extra/{tissue}/{tissue}.{modality}.trans_qtl_pairs.txt.gz"
     params:
-        geno_prefix = "{version}/{tissue}/geno",
-        outdir = "{version}/{tissue}",
+        geno_prefix = "{version}/geno/{tissue}/geno",
+        outdir = "{version}/qtl_extra/{tissue}",
         out_prefix = "{tissue}.{modality}",
     resources:
         mem_mb = lambda w, attempt: 32000 * 2**(attempt-1),
@@ -62,13 +62,13 @@ rule tensorqtl_trans:
 rule tensorqtl_all_signif:
     """Extract all significant cis SNP-gene pairs."""
     input:
-        qtl = "{version}/{tissue}/pheast/output/qtl/{modality}.cis_qtl.txt.gz",
-        nom = expand("{{version}}/{{tissue}}/nominal-{{modality}}/{{tissue}}.{{modality}}.cis_qtl_pairs.chr{chrn}.parquet", chrn=range(1, 21)),
-        groups = lambda w: f"{w.version}/{w.tissue}/phenos/output/{w.modality}.phenotype_groups.txt" if grouped_modality[w.modality] else [],
+        qtl = "{version}/pantry/pheast/{tissue}/output/qtl/{modality}.cis_qtl.txt.gz",
+        nom = expand("{{version}}/qtl_extra/{{tissue}}/nominal-{{modality}}/{{tissue}}.{{modality}}.cis_qtl_pairs.chr{chrn}.parquet", chrn=range(1, 21)),
+        groups = lambda w: f"{w.version}/pantry/phenotyping/{w.tissue}/output/{w.modality}.phenotype_groups.txt" if grouped_modality[w.modality] else [],
     output:
-        "{version}/{tissue}/{tissue}.{modality}.cis_qtl_signif.txt.gz"
+        "{version}/qtl_extra/{tissue}/{tissue}.{modality}.cis_qtl_signif.txt.gz"
     params:
-        nom_prefix = "{version}/{tissue}/nominal-{modality}/{tissue}.{modality}",
+        nom_prefix = "{version}/qtl_extra/{tissue}/nominal-{modality}/{tissue}.{modality}",
         groups_arg = lambda w, input: f"--groups {input.groups}" if grouped_modality[w.modality] else "",
     shell:
         """
@@ -84,11 +84,11 @@ rule tensorqtl_all_signif:
 rule tensorqtl_all_cis_pvals:
     """Extract p-values for all tested cis-window SNPs per gene."""
     input:
-        expand("{{version}}/{{tissue}}/nominal-{{modality}}/{{tissue}}.{{modality}}.cis_qtl_pairs.chr{chrn}.parquet", chrn=range(1, 21))
+        expand("{{version}}/qtl_extra/{{tissue}}/nominal-{{modality}}/{{tissue}}.{{modality}}.cis_qtl_pairs.chr{chrn}.parquet", chrn=range(1, 21))
     output:
-        "{version}/{tissue}/{tissue}.{modality}.cis_qtl_all_pvals.tsv.gz"
+        "{version}/qtl_extra/{tissue}/{tissue}.{modality}.cis_qtl_all_pvals.tsv.gz"
     params:
-        nom_prefix = "{version}/{tissue}/nominal-{modality}/{tissue}.{modality}"
+        nom_prefix = "{version}/qtl_extra/{tissue}/nominal-{modality}/{tissue}.{modality}"
     resources:
         mem_mb = 32000,
     shell:
@@ -100,21 +100,22 @@ rule assemble_log_expression:
     generates log2(readcount+1) tables for aFC and download.
     """
     input:
-        kallisto = lambda w: expand("{{version}}/{{tissue}}/phenos/intermediate/expression/{rat_id}/abundance.tsv", rat_id=ids(w.tissue)),
-        samples = "{version}/{tissue}/rat_ids.txt",
+        kallisto = lambda w: expand("{{version}}/pantry/phenotyping/{{tissue}}/intermediate/expression/{rat_id}/abundance.tsv", rat_id=ids(w.tissue)),
+        samples = "{version}/samples/rat_ids-{tissue}.txt",
         ref_anno = f"{ANNO_PREFIX}.gtf",
+        script = lambda w: str(Path(config["pantry"]["source"]).expanduser().resolve()
+                               / "workflow/phenotyping/scripts/assemble_bed.py"),
     output:
-        multiext("{version}/{tissue}/{tissue}.expr.log2.bed", ".gz", ".gz.tbi"),
+        multiext("{version}/qtl_extra/{tissue}/{tissue}.expr.log2.bed", ".gz", ".gz.tbi"),
     params:
-        script_path = "{version}/{tissue}/phenos/scripts/assemble_bed.py",
-        expr_dir = "{version}/{tissue}/phenos/intermediate/expression",
-        bed = "{version}/{tissue}/{tissue}.expr.log2.bed",
-        bed_iso = "{version}/{tissue}/{tissue}.iso.log2.bed",
+        expr_dir = "{version}/pantry/phenotyping/{tissue}/intermediate/expression",
+        bed = "{version}/qtl_extra/{tissue}/{tissue}.expr.log2.bed",
+        bed_iso = "{version}/qtl_extra/{tissue}/{tissue}.iso.log2.bed",
     resources:
         mem_mb = 32000,
     shell:
         """
-        python3 {params.script_path} expression \
+        python3 {input.script:q} expression \
             --input-dir {params.expr_dir} \
             --samples {input.samples} \
             --ref-anno {input.ref_anno} \
@@ -131,15 +132,15 @@ rule assemble_log_expression:
 rule aFC:
     """Get effect size (allelic fold change) for top association per gene and all significant eQTLs."""
     input:
-        vcf = lambda w: f"geno/{GENOTYPE_PANELS[w.tissue]}.vcf.gz",
-        vcfi = lambda w: f"geno/{GENOTYPE_PANELS[w.tissue]}.vcf.gz.tbi",
-        bed = "{version}/{tissue}/{tissue}.expr.log2.bed.gz",
-        bedi = "{version}/{tissue}/{tissue}.expr.log2.bed.gz.tbi",
-        qtl = "{version}/{tissue}/pheast/output/qtl/expression.cis_qtl.txt.gz",
-        qtl_indep = "{version}/{tissue}/pheast/output/qtl/expression.cis_independent_qtl.txt.gz",
-        covar = "{version}/{tissue}/pheast/intermediate/covar/expression.covar.tsv",
+        vcf = GP + ".vcf.gz",
+        vcfi = GP + ".vcf.gz.tbi",
+        bed = "{version}/qtl_extra/{tissue}/{tissue}.expr.log2.bed.gz",
+        bedi = "{version}/qtl_extra/{tissue}/{tissue}.expr.log2.bed.gz.tbi",
+        qtl = "{version}/pantry/pheast/{tissue}/output/qtl/expression.cis_qtl.txt.gz",
+        qtl_indep = "{version}/pantry/pheast/{tissue}/output/qtl/expression.cis_independent_qtl.txt.gz",
+        covar = "{version}/pantry/pheast/{tissue}/intermediate/covar/expression.covar.tsv",
     output:
-        "{version}/{tissue}/{tissue}.aFC.tsv"
+        "{version}/qtl_extra/{tissue}/{tissue}.aFC.tsv"
     resources:
         runtime = '12h'
     shell:

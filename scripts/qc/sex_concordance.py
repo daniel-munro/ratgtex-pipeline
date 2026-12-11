@@ -16,10 +16,10 @@ def predict(expr_path, model_path, dataset):
     with open(expr_path) as handle:
         header = next(handle)
         lines = [line for line in handle
-                 if line.startswith('chrY\t') or line.split('\t', 4)[3] == 'Xist']
+                 if line.startswith('chrY\t') or line.split('\t', 4)[3] in {'Xist', 'expression~Xist'}]
     expr = pd.read_csv(io.StringIO(header + ''.join(lines)), sep='\t').set_index('phenotype_id')
     y = expr.loc[expr['#chr'] == 'chrY'].drop(columns=['#chr', 'start', 'end']).astype(float)
-    xist = expr.loc[['Xist']].drop(columns=['#chr', 'start', 'end']).astype(float)
+    xist = expr.loc[expr.index.isin(['Xist', 'expression~Xist'])].drop(columns=['#chr', 'start', 'end']).astype(float)
     if y.empty or len(xist) != 1:
         raise ValueError('Expression BED must contain chrY genes and exactly one Xist row')
     for values in (y, xist):

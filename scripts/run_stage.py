@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Prepare release inputs, run RatGTEx stages, and set up manual Pantry projects."""
+"""Prepare release inputs and run RatGTEx and Pantry stages."""
 import argparse
-import json
 import os
 import shlex
-import shutil
 import subprocess
 from pathlib import Path
 
 import yaml
 
-from workflow_config import datasets, phenotype_config, pheast_config, write_config_lists
+from workflow_config import datasets, phenotype_config, tissue_config, write_config_lists
 
 ROOT = Path(__file__).resolve().parents[1]
-STAGES = ['setup', 'genotypes', 'align', 'identity_qc', 'pantry_setup', 'pantry_merge_setup', 'cross_modality', 'qtl_extra']
+PANTRY_STAGES = ['pantry_setup', 'pantry_sources', 'pantry_merge_setup', 'pantry_tissues',
+                 'pheast_qtl', 'pheast_twas']
+STAGES = ['setup', 'genotypes', 'align', 'identity_qc', *PANTRY_STAGES, 'qtl_extra']
 
 
 def read_ids(path):
@@ -28,15 +28,20 @@ def link(source, destination):
     destination.symlink_to(source)
 
 
+def write_if_changed(path, content):
+    if not path.is_file() or path.read_text() != content:
+        path.write_text(content)
+
+
 def setup(config, root):
     """Assemble analysis-tissue lists/maps from manually supplied dataset inputs."""
-    version = root / config['version']
-    sample_ids = {d: read_ids(version / d / 'rat_ids.txt') for d in datasets(config)}
+    samples = root / config['version'] / 'samples'
+    sample_ids = {d: read_ids(samples / f'rat_ids-{d}.txt') for d in datasets(config)}
     maps = {}
     for d in datasets(config):
         fastq_dir = (root / config['datasets'][d]['fastq_path']).resolve()
         rows = []
-        for line in (version / d / 'fastq_map.txt').read_text().splitlines():
+        for line in (samples / f'fastq_map-{d}.txt').read_text().splitlines():
             fields = line.split('\t')
             rows.append([str(fastq_dir / p) for p in fields[:-1]] + [fields[-1]])
         maps[d] = rows
@@ -49,123 +54,189 @@ def setup(config, root):
     for tissue, members in config['tissues'].items():
         combined = [animal for d in members for animal in sample_ids[d]]
         if members != [tissue]:
-            (version / tissue).mkdir(parents=True, exist_ok=True)
-            (version / tissue / 'rat_ids.txt').write_text(''.join(f'{s}\n' for s in sorted(combined)))
-            (version / tissue / 'fastq_map.txt').write_text(''.join(
+            write_if_changed(samples / f'rat_ids-{tissue}.txt', ''.join(f'{s}\n' for s in sorted(combined)))
+            write_if_changed(samples / f'fastq_map-{tissue}.txt', ''.join(
                 '\t'.join(row) + '\n' for d in members for row in maps[d]))
 
 
-def pantry_setup(config, root):
-    """Copy Pantry projects after identity review; leave prepared lists/maps alone."""
-    version = root / config['version']
-    source = Path(config['pantry']['source']).expanduser().resolve()
-    source_revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
-    source_status = subprocess.check_output(['git', '-C', str(source), 'status', '--porcelain'], text=True)
-    names = list(dict.fromkeys(datasets(config) + list(config['tissues'])))
-    for name in names:
-        for module in ['phenos', 'pheast']:
-            if (version / name / module).exists():
-                raise FileExistsError(f'{version / name / module}: pantry_setup creates new projects only')
-    prepared_ids = {name: read_ids(version / name / 'rat_ids.txt') for name in names}
-    sample_ids = {name: prepared_ids[name] for name in datasets(config)}
-    for tissue, members in config['tissues'].items():
-        combined = [animal for d in members for animal in sample_ids[d]]
-        if len(combined) != len(set(combined)) or set(prepared_ids[tissue]) != set(combined):
+def selected_tissues(config, selection):
+    if not selection:
+        return list(config['tissues'])
+    for name in selection:
+        if name not in config['tissues']:
+            raise ValueError(f'Unknown analysis tissue: {name}')
+    return sorted(set(selection))
+
+
+def source_members(config, tissues):
+    return list(dict.fromkeys(member for tissue in tissues
+                              for member in config['tissues'][tissue]
+                              if config['tissues'][tissue] != [tissue]))
+
+
+def validated_samples(config, version, tissues):
+    source_names = dict.fromkeys(member for tissue in tissues for member in config['tissues'][tissue])
+    samples = {name: read_ids(version / 'samples' / f'rat_ids-{name}.txt') for name in source_names}
+    for tissue in tissues:
+        combined = [animal for member in config['tissues'][tissue] for animal in samples[member]]
+        tissue_ids = read_ids(version / 'samples' / f'rat_ids-{tissue}.txt')
+        if len(combined) != len(set(combined)) or set(tissue_ids) != set(combined):
             raise ValueError(f'{tissue}: sample membership differs from source datasets; rerun setup after resolving identities')
-    for name in names:
-        project = version / name
-        for module, source_module in [('phenos', 'phenotyping'), ('pheast', 'pheast')]:
-            shutil.copytree(source / source_module, project / module,
-                            ignore=shutil.ignore_patterns('input', 'intermediate', 'output', '.snakemake', '__pycache__'))
-        write_project_configs(config, name, root)
-        shutil.copyfile(project / 'pheast/config.qtl.yml', project / 'pheast/config.yml')
-        (project / 'ratgtex_setup.json').write_text(json.dumps(
-            {'pantry_source': str(source), 'pantry_revision': source_revision,
-             'pantry_status': source_status, 'ratgtex_config': config}, indent=2) + '\n')
-        if name in sample_ids:
-            for animal in sample_ids[name]:
-                bam = project / f'star_out/{animal}.Aligned.sortedByCoord.out.bam'
-                for suffix in ['', '.bai']:
-                    link(Path(str(bam) + suffix), project / f'phenos/intermediate/bam/{animal}.bam{suffix}')
+    return samples
 
 
-def pantry_merge_setup(config, root):
+def prepare_link(source, destination):
+    timestamp = source.stat().st_mtime_ns
+    if destination.is_symlink():
+        if (destination.parent / destination.readlink()).resolve() != source.resolve():
+            raise ValueError(f'{destination}: existing link does not point to {source}')
+    else:
+        link(source, destination)
+    # Follow the source product's freshness without making unchanged inputs newer.
+    if destination.lstat().st_mtime_ns != timestamp:
+        os.utime(destination, ns=(timestamp, timestamp), follow_symlinks=False)
+
+
+def manifest_path(project, name, scope):
+    return project / f'{name}{scope}.yml'
+
+
+def pantry_setup(config, root, tissues=None, scope=''):
+    """Generate stage manifests and connect reviewed RatGTEx alignments."""
+    tissues = tissues if tissues is not None else list(config['tissues'])
+    version = root / config['version']
+    project = version / 'pantry'
+    samples = validated_samples(config, version, tissues)
+    sources = source_members(config, tissues)
+
+    def write_manifest(path, manifest):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_if_changed(path, yaml.safe_dump(manifest, sort_keys=False))
+
+    if sources:
+        write_manifest(manifest_path(project, 'phenotyping.sources', scope), phenotype_config(config, sources, root))
+    write_manifest(manifest_path(project, 'project', scope), tissue_config(
+        config, tissues, root, splicing_group=scope.removeprefix('.') or 'release'))
+    for name, sample_ids in samples.items():
+        for animal in sample_ids:
+            for suffix in ['', '.bai']:
+                prepare_link(version / 'star_out' / name / f'{animal}.Aligned.sortedByCoord.out.bam{suffix}',
+                             project / 'phenotyping' / name / 'intermediate' / 'bam' / f'{animal}.bam{suffix}')
+
+
+def merge_products(config):
+    return dict.fromkeys(template for spec in config['modalities'].values()
+                         for template in config['pantry']['merge_products'][spec['producer']])
+
+
+def pantry_merge_setup(config, root, tissues=None):
     """Link completed source products and refresh existing combined-tissue links."""
+    tissues = tissues if tissues is not None else list(config['tissues'])
     version = root / config['version']
-    sample_ids = {name: read_ids(version / name / 'rat_ids.txt') for name in datasets(config)}
-    for tissue, members in config['tissues'].items():
-        combined = [animal for d in members for animal in sample_ids[d]]
-        if len(combined) != len(set(combined)) or set(read_ids(version / tissue / 'rat_ids.txt')) != set(combined):
-            raise ValueError(f'{tissue}: sample membership differs from source datasets; rerun setup after resolving identities')
-    for tissue, members in config['tissues'].items():
+    phenotyping = version / 'pantry/phenotyping'
+    sample_ids = validated_samples(config, version, tissues)
+    templates = dict.fromkeys(['bam/{sample}.bam', 'bam/{sample}.bam.bai', *merge_products(config)])
+    for tissue in tissues:
+        members = config['tissues'][tissue]
         if members == [tissue]:
             continue
-        for d in members:
-            for animal in sample_ids[d]:
-                for producer in dict.fromkeys(s['producer'] for s in config['modalities'].values()):
-                    # This mapping is an explicit interface to Pantry sample-level products.
-                    for template in config['pantry']['merge_products'][producer]:
-                        relative = template.format(sample=animal)
-                        source = version / d / 'phenos/intermediate' / relative
-                        destination = version / tissue / 'phenos/intermediate' / relative
-                        if destination.is_symlink():
-                            if destination.readlink() != source:
-                                raise ValueError(f'{destination}: existing link does not point to {source}')
-                            os.utime(destination, follow_symlinks=False)
-                        else:
-                            link(source, destination)
+        for member in members:
+            for animal in sample_ids[member]:
+                for template in templates:
+                    relative = template.format(sample=animal)
+                    prepare_link(phenotyping / member / 'intermediate' / relative,
+                                 phenotyping / tissue / 'intermediate' / relative)
 
 
-def write_project_configs(config, name, root):
-    project = root / config['version'] / name
-
-    def write_config(path, settings):
-        path.write_text(yaml.safe_dump(settings, sort_keys=False))
-
-    settings = phenotype_config(config, name, root)
-    if name in datasets(config):
-        settings['fastq_dir'] = str((root / config['datasets'][name]['fastq_path']).resolve())
-    write_config(project / 'phenos/config.yml', settings)
-    original = (project / 'pheast/Snakefile').read_text()
-    if original.count("configfile: 'config.yml'") != 1:
-        raise ValueError('Expected one configfile declaration in the copied Pantry Pheast Snakefile')
-    for analysis in ['qtl', 'twas']:
-        write_config(project / f'pheast/config.{analysis}.yml', pheast_config(config, name, root, analysis))
-        (project / f'pheast/Snakefile.{analysis}').write_text(
-            original.replace("configfile: 'config.yml'", f"configfile: 'config.{analysis}.yml'"))
+def source_targets(config, version, sources):
+    """Ask Pantry for just the per-sample files and source expression for QC."""
+    templates = merge_products(config)
+    for name in sources:
+        phenotyping = Path('phenotyping') / name
+        if 'expression' in config['modalities']:
+            yield str(phenotyping / 'output/unnorm/expression.bed')
+        for animal in read_ids(version / 'samples' / f'rat_ids-{name}.txt'):
+            for template in templates:
+                if template.startswith('bam/'):
+                    continue
+                relative = Path(template.format(sample=animal))
+                if relative.parts[0] in {'expression', 'alt_TSS_polyA'}:
+                    relative /= 'abundance.tsv'
+                yield str(phenotyping / 'intermediate' / relative)
 
 
-def run_snakemake(targets, config_path, args):
-    command = ['snakemake', *targets, '--snakefile', 'Snakefile', '--profile', args.profile,
+def pheast_targets(manifest, tissue, analysis):
+    settings = manifest['pheast']
+    directory = Path('pheast') / tissue / 'output' / analysis
+    targets = [str(directory / 'genotype_qc.tsv')] if analysis == 'qtl' else []
+    for filename in settings['analyses'][analysis]['files']:
+        cis_qtl = analysis == 'qtl' and filename.endswith(('.cis_qtl.txt.gz', '.cis_independent_qtl.txt.gz'))
+        if cis_qtl or not filename.startswith('cross_modality.'):
+            targets.extend(str(directory / filename.format(modality=modality))
+                           for modality in settings['modalities'] if cis_qtl or modality != 'cross_modality')
+    return list(dict.fromkeys(targets))
+
+
+def run_snakemake(targets, config_path, args, *, cwd=ROOT, snakefile='Snakefile'):
+    command = ['snakemake', *targets, '--snakefile', str(snakefile), '--profile', args.profile,
                '--jobs', str(args.jobs), '--configfile', str(config_path)]
     if args.dry_run:
         command.append('--dry-run')
-    print(f'[{ROOT}] {shlex.join(command)}', flush=True)
+    preview = command if len(targets) <= 10 else [command[0], f'<{len(targets)} targets>', *command[len(targets) + 1:]]
+    print(f'[{cwd}] {shlex.join(preview)}', flush=True)
     if not args.plan:
-        subprocess.run(command, cwd=ROOT, check=True)
+        subprocess.run(command, cwd=cwd, check=True)
 
 
 def run(config, stage, config_path, args):
     if stage not in STAGES:
-        raise ValueError(f'Unknown RatGTEx stage: {stage}. Run Pantry phenotyping and Pheast directly in their project directories.')
-    if stage in ['setup', 'pantry_setup', 'pantry_merge_setup']:
+        raise ValueError(f'Unknown RatGTEx stage: {stage}')
+    selection = getattr(args, 'tissue', None)
+    if selection and stage not in PANTRY_STAGES:
+        raise ValueError('--tissue is for Pantry stages; use explicit Snakemake targets for other stages')
+
+    if stage == 'setup':
         if args.dry_run or args.plan:
-            action = {
-                'setup': 'assemble tissue sample lists/maps and export dataset/tissue IDs',
-                'pantry_setup': 'copy Pantry projects, write configs, and link source-dataset BAMs',
-                'pantry_merge_setup': 'link source products into combined tissues and refresh existing link timestamps',
-            }[stage]
-            print(f'{stage} preview: {action} for ' + ', '.join(
-                dict.fromkeys(datasets(config) + list(config['tissues']))))
-        elif stage == 'setup':
+            print('setup preview: assemble tissue sample lists/maps and export dataset/tissue IDs')
+        else:
             setup(config, ROOT)
             write_config_lists(config, config_path.parent)
+        return
+    if stage not in PANTRY_STAGES:
+        run_snakemake([stage], config_path, args, cwd=ROOT)
+        return
+
+    tissues = selected_tissues(config, selection)
+    scope = '.' + '-'.join(tissues) if selection else ''
+    version = ROOT / config['version']
+    project = version / 'pantry'
+    workflow = Path(config['pantry']['source']).expanduser().resolve() / 'workflow'
+    if stage in {'pantry_setup', 'pantry_merge_setup'}:
+        if args.dry_run or args.plan:
+            print(f'{stage} preview for ' + ', '.join(tissues))
         elif stage == 'pantry_setup':
-            pantry_setup(config, ROOT)
+            pantry_setup(config, ROOT, tissues, scope)
         else:
-            pantry_merge_setup(config, ROOT)
+            pantry_merge_setup(config, ROOT, tissues)
+    elif stage == 'pantry_sources':
+        sources = source_members(config, tissues)
+        if not sources:
+            print('No merged tissues selected for source phenotyping.')
+            return
+        targets = list(source_targets(config, version, sources))
+        run_snakemake(targets, manifest_path(project, 'phenotyping.sources', scope), args,
+                      cwd=project, snakefile=workflow / 'phenotyping.smk')
+    elif stage == 'pantry_tissues':
+        run_snakemake([], manifest_path(project, 'project', scope), args,
+                      cwd=project, snakefile=workflow / 'phenotyping.smk')
     else:
-        run_snakemake([stage], config_path, args)
+        analysis = stage.removeprefix('pheast_')
+        path = manifest_path(project, 'project', scope)
+        manifest = (tissue_config(config, tissues, ROOT, splicing_group=scope.removeprefix('.') or 'release')
+                    if args.plan else yaml.safe_load(path.read_text()))
+        targets = [target for tissue in manifest['datasets']
+                   for target in pheast_targets(manifest, tissue, analysis)]
+        run_snakemake(targets, path, args, cwd=project, snakefile=workflow / 'pheast.smk')
 
 
 def main():
@@ -174,6 +245,7 @@ def main():
     parser.add_argument('--config', type=Path, default=ROOT / 'config/config.yaml')
     parser.add_argument('--profile', default='slurm')
     parser.add_argument('--jobs', type=int, default=10)
+    parser.add_argument('--tissue', action='append', help='Select an analysis tissue for Pantry stages; repeat as needed')
     parser.add_argument('-n', '--dry-run', action='store_true')
     parser.add_argument('--plan', action='store_true', help='Preview actions without invoking Snakemake or writing files')
     args = parser.parse_args()

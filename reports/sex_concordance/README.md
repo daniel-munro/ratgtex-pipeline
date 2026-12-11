@@ -1,6 +1,6 @@
 # v5 sex-concordance review
 
-Open `index.html` for a self-contained report, or `datasets.pdf` for one figure per configured source dataset. Each figure shows the current score and cutoff by metadata sex, Xist versus Y expression, and held-out alternative predictions. `samples.tsv` provides individual values and predictions; `datasets.tsv` gives directional mismatch counts and separation; `models.tsv` records fold training sizes and standardized coefficients.
+In `v5/qc/reports/sex_concordance/`, open `index.html` for a self-contained report or `datasets.pdf` for one figure per configured source dataset. Each figure shows the current score and cutoff by metadata sex, Xist versus Y expression, and held-out alternative predictions. `samples.tsv` provides individual values and predictions; `datasets.tsv` gives directional mismatch counts and separation; `models.tsv` records fold training sizes and standardized coefficients.
 
 Regenerate from the project root:
 
@@ -18,7 +18,7 @@ The script requires numpy, pandas, PyYAML, matplotlib, and scikit-learn. Dataset
 To reproduce the frozen artifact from the reviewed sample table (requires scikit-learn):
 
 ```bash
-OPENBLAS_NUM_THREADS=1 python reports/sex_concordance/freeze_model.py reports/sex_concordance/samples.tsv config/sex_concordance_model.json
+OPENBLAS_NUM_THREADS=1 python reports/sex_concordance/freeze_model.py v5/qc/reports/sex_concordance/samples.tsv config/sex_concordance_model.json
 ```
 
 Export asserts that every fitted probability reproduces the reviewed report before writing the artifact. Replacing the training table or extending dataset coverage requires another reviewed export. Frozen folds exclude the sample IDs present in the reviewed dataset snapshot; additions sharing rats with the old training data require renewed evaluation. Runtime prediction needs only numpy and pandas. In the reviewed v5 data, all 3,909 predictions are reproduced, with three metadata disagreements belonging to E21DCD3672 across three tissues.

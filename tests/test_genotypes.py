@@ -86,14 +86,14 @@ class GenotypeTests(unittest.TestCase):
 
     def test_miniature_workflow(self):
         w = self.work
-        for folder in ['input', 'ref', 'vtest/First', 'vtest/Second', 'geno']:
+        for folder in ['input', 'ref', 'vtest/samples', 'vtest/ref']:
             (w / folder).mkdir(parents=True, exist_ok=True)
-        (w / 'vtest/First/rat_ids.txt').write_text('rat_A\nrat_B\n')
-        (w / 'vtest/Second/rat_ids.txt').write_text('rat_A\nrat_B\nrat_C\n')
+        (w / 'vtest/samples/rat_ids-First.txt').write_text('rat_A\nrat_B\n')
+        (w / 'vtest/samples/rat_ids-Second.txt').write_text('rat_A\nrat_B\nrat_C\n')
         fasta = w / 'ref/genome.fa'
         fasta.write_text('>chr1\n' + 'A' * 100 + '\n>chr2\n' + 'A' * 100 + '\n')
         pysam.faidx(str(fasta))
-        with gzip.open(w / 'ref/exon_regions.tsv.gz', 'wt') as handle:
+        with gzip.open(w / 'vtest/ref/exon_regions.tsv.gz', 'wt') as handle:
             handle.write('chr1\t1\t30\nchr2\t1\t30\n')
         pd.DataFrame([('rat_A', 'Rattaca1', 'x'), ('rat_B', 'ddGBS_HSR_1', 'barcode'),
                       ('rat_C', 'LSWrnaseq', 'LSWNNNNN'), ('unexpected', 'Riptide1', 'x')],
@@ -123,62 +123,62 @@ class GenotypeTests(unittest.TestCase):
                       cross_modality=False, default_stage='align')
         config_path = w / 'config.yaml'
         config_path.write_text(yaml.safe_dump(config))
-        targets = ['genotypes', 'geno/test.all_rats_exons.vcf.gz', 'geno/test.all_rats_exons.snps.txt',
-                   'vtest/First/geno.bed', 'vtest/Second/geno.bed']
+        targets = ['genotypes', 'vtest/geno/test.all_rats_exons.vcf.gz', 'vtest/geno/test.all_rats_exons.snps.txt',
+                   'vtest/geno/First/geno.bed', 'vtest/geno/Second/geno.bed']
         # Genotypes use the main workflow even before any FASTQ maps exist.
         self.command(['snakemake', '-s', str(ROOT / 'Snakefile'), '--configfile', str(config_path),
                       '--profile', 'slurm', '--jobs', '2', '--dry-run', '--', 'genotypes'])
         self.command(['snakemake', '-s', str(ROOT / 'Snakefile'), '--configfile', str(config_path),
                       '--cores', '2', '--quiet', 'all', '--', *targets])
         for name in ['First', 'Second']:
-            (w / f'vtest/{name}/fastq_map.txt').write_text('reads.fq\trat_A\n')
+            (w / f'vtest/samples/fastq_map-{name}.txt').write_text('reads.fq\trat_A\n')
         (w / 'reads').mkdir()
         (w / 'reads/reads.fq').write_text('')
         (w / 'ref/annotation.gtf').write_text('')
-        (w / 'ref/star_index_100').mkdir()
-        (w / 'ref/star_index_100/SAindex').write_text('')
+        (w / 'vtest/ref/star_index_100').mkdir()
+        (w / 'vtest/ref/star_index_100/SAindex').write_text('')
         self.command(['snakemake', '-s', str(ROOT / 'Snakefile'), '--configfile', str(config_path),
                       '--profile', 'slurm', '--jobs', '2', '--dry-run', '--',
-                      'vtest/First/star_out/rat_A.Aligned.sortedByCoord.out.bam',
-                      'vtest/First/geno.bed', 'geno/individual/test/rat_A.vcf.gz',
-                      'vtest/First/qc/test_snps.vcf.gz'])
-        shared = pd.read_csv(w / 'geno/test.psam', sep=r'\s+')
+                      'vtest/star_out/First/rat_A.Aligned.sortedByCoord.out.bam',
+                      'vtest/geno/First/geno.bed', 'vtest/geno/individual/test/rat_A.vcf.gz',
+                      'vtest/qc/First/test_snps.vcf.gz'])
+        shared = pd.read_csv(w / 'vtest/geno/test.psam', sep=r'\s+')
         self.assertEqual(list(shared['#IID']), ['rat_A', 'rat_B', 'rat_C'])
-        with pysam.VariantFile(str(w / 'geno/test.vcf.gz')) as vcf:
+        with pysam.VariantFile(str(w / 'vtest/geno/test.vcf.gz')) as vcf:
             self.assertEqual(list(vcf.header.samples), ['rat_A', 'rat_B', 'rat_C'])
             rows = {r.id: r for r in vcf}
         self.assertEqual(set(rows), {f'chr{c}:{p}' for c in [1, 2] for p in [10, 20, 60]})
         self.assertEqual(rows['chr1:20'].ref, 'A')
         self.assertNotIn('EAF', rows['chr1:20'].info)
         self.assertEqual(rows['chr1:20'].samples['rat_A']['GT'], (1, 1))
-        bim = pd.read_csv(w / 'vtest/First/geno.bim', sep=r'\s+', header=None)
+        bim = pd.read_csv(w / 'vtest/geno/First/geno.bim', sep=r'\s+', header=None)
         self.assertEqual(set(bim[1]), {'chr1:10', 'chr1:20', 'chr2:10', 'chr2:20'})
         ld_ids = []
         for chrom in [1, 2]:
-            prefix = w / f'geno/test.LDREF/First_vtest.chr{chrom}'
+            prefix = w / f'vtest/geno/test.LDREF/First_vtest.chr{chrom}'
             ld_bim = pd.read_csv(str(prefix) + '.bim', sep=r'\s+', header=None)
             self.assertEqual(set(ld_bim[0]), {chrom})
             self.assertEqual(list(ld_bim[1]), list(bim.loc[bim[0] == f'chr{chrom}', 1]))
             ld_fam = pd.read_csv(str(prefix) + '.fam', sep=r'\s+', header=None)
             self.assertEqual(list(ld_fam[1]), ['rat_A', 'rat_B'])
             ld_ids.extend(ld_bim[1])
-        self.assertEqual((w / 'geno/test.LD_SNPs.txt').read_text().splitlines(), ld_ids)
-        second_bim = pd.read_csv(w / 'vtest/Second/geno.bim', sep=r'\s+', header=None)
+        self.assertEqual((w / 'vtest/geno/test.LD_SNPs.txt').read_text().splitlines(), ld_ids)
+        second_bim = pd.read_csv(w / 'vtest/geno/Second/geno.bim', sep=r'\s+', header=None)
         self.assertEqual(set(second_bim[1]), set(rows))
         for name, expected in [('First', ['rat_A', 'rat_B']), ('Second', ['rat_A', 'rat_B', 'rat_C'])]:
-            fam = pd.read_csv(w / f'vtest/{name}/geno.fam', sep=r'\s+', header=None)
+            fam = pd.read_csv(w / f'vtest/geno/{name}/geno.fam', sep=r'\s+', header=None)
             self.assertEqual(list(fam[1]), expected)
-        with gzip.open(w / 'geno/test.alleles.tsv.gz', 'rt') as handle:
+        with gzip.open(w / 'vtest/geno/test.alleles.tsv.gz', 'rt') as handle:
             alleles = dict((variant, (ref, alt)) for variant, ref, alt in (line.strip().split('\t') for line in handle))
         self.assertEqual(alleles['chr1:20'], ('A', 'G'))
-        counts = json.loads((w / 'geno/test.work/chr1/variants.summary.json').read_text())['counts']
+        counts = json.loads((w / 'vtest/geno/test.work/chr1/variants.summary.json').read_text())['counts']
         self.assertEqual(counts, dict(keep=2, swap_ref_alt=1, exclude_reference_mismatch=1,
                                      exclude_duplicate_position=2, exclude_non_biallelic_snp=1))
-        with pysam.VariantFile(str(w / 'geno/test.all_rats_exons.vcf.gz')) as vcf:
+        with pysam.VariantFile(str(w / 'vtest/geno/test.all_rats_exons.vcf.gz')) as vcf:
             self.assertEqual(list(vcf.header.samples), ids)
             self.assertEqual([r.id for r in vcf], ['chr1:10', 'chr1:20', 'chr2:10', 'chr2:20'])
         # PGEN retains dosages even though the BED and consumer VCF paths use hardcalls.
-        self.command(['plink2', '--pfile', 'geno/test', '--export', 'vcf', 'vcf-dosage=DS-force', 'id-paste=iid', '--out', 'dosages'])
+        self.command(['plink2', '--pfile', 'vtest/geno/test', '--export', 'vcf', 'vcf-dosage=DS-force', 'id-paste=iid', '--out', 'dosages'])
         with pysam.VariantFile(str(w / 'dosages.vcf')) as vcf:
             first = next(vcf)
             self.assertAlmostEqual(first.samples['rat_C']['DS'][0], 0.8, places=3)

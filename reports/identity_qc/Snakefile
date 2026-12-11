@@ -24,7 +24,7 @@ with open(MANIFEST) as handle:
         if sample in samples:
             raise ValueError(f'Duplicate search sample: {tissue}/{sample}')
         samples.append(sample)
-SEARCH = f'reports/identity_qc/genotype_free/{VERSION}'
+SEARCH = f'{VERSION}/qc/reports/identity_qc/genotype_free'
 
 localrules:
     search_all,
@@ -48,15 +48,15 @@ rule search_sample_list:
 
 rule search_align:
     input:
-        fastq_map=VERSION + '/{tissue}/fastq_map.txt',
+        fastq_map=VERSION + '/samples/fastq_map-{tissue}.txt',
         fastq=fastq_input,
-        index=lambda w: f"ref/star_index_{config['datasets'][w.tissue]['read_length']}/SAindex"
+        index=lambda w: star_index_dir(w) + '/SAindex'
     output:
         bam=SEARCH + '/{tissue}/alignment/{rat_id}.bam',
         log=SEARCH + '/{tissue}/alignment/{rat_id}.Log.final.out'
     params:
         fastqs=fastq_star_param,
-        index=lambda w: f"ref/star_index_{config['datasets'][w.tissue]['read_length']}",
+        index=star_index_dir,
         prefix=SEARCH + '/{tissue}/alignment/{rat_id}.',
         read_groups=read_groups
     threads: 16
@@ -92,8 +92,8 @@ rule search_counts:
         ref=config['ref_genome'],
         fai=config['ref_genome'] + '.fai',
         dictionary=config['ref_genome'].removesuffix('.fa') + '.dict',
-        vcf=VERSION + '/{tissue}/qc/test_snps.vcf.gz',
-        tbi=VERSION + '/{tissue}/qc/test_snps.vcf.gz.tbi',
+        vcf=VERSION + '/qc/{tissue}/test_snps.vcf.gz',
+        tbi=VERSION + '/qc/{tissue}/test_snps.vcf.gz.tbi',
         bam=SEARCH + '/{tissue}/alignment/{rat_id}.bam',
         bai=SEARCH + '/{tissue}/alignment/{rat_id}.bam.bai'
     output:

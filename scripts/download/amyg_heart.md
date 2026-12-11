@@ -102,8 +102,8 @@ python scripts/setup/amyg_heart.py ../rat-datasets/archival_hs_rats_baud/data/HS
 ```
 
 Authoritative lists/maps were written under `samples/rat_ids_current` and
-`samples/fastq_map_current` and synchronized to `v5/Amyg` and `v5/Heart`.
-Release-local `sample_metadata.tsv` files preserve the identity join and genotype
+`samples/fastq_map_current` and synchronized to matching filenames under `v5/samples/`.
+Release-local `sample_metadata-<tissue>.tsv` files preserve the identity join and genotype
 coverage. Both datasets are enabled in `config/config.yaml`, with tissue
 annotations in `config/tissue_info.tsv`; tissue colors are unassigned.
 
@@ -118,7 +118,7 @@ panel is:
 `fastq/Amyg_Heart/genotype_coverage.tsv` records each identity and distinguishes
 filtered-panel availability from metadata presence. The 23 samples per tissue
 missing from the filtered panel have been removed from both current and v5
-`rat_ids.txt` lists, leaving 182 Amyg and 169 Heart samples. Exclusions are recorded
+`rat_ids-<tissue>.txt` lists, leaving 182 Amyg and 169 Heart samples. Exclusions are recorded
 in `samples/removed.tsv`: 40 `not_genotyped` and six
 `in_11_3_metadata_only` (two Amyg, four Heart). FASTQ maps, sample metadata,
 and the download manifest retain every run for tracking and identity review.
@@ -126,7 +126,7 @@ and the download manifest retain every run for tracking and identity review.
 After downloading, dry-run alignment with:
 
 ```bash
-snakemake --profile slurm -n v5/Amyg/qc/Amyg.star_stats.tsv v5/Heart/qc/Heart.star_stats.tsv
+snakemake --profile slurm -n v5/qc/Amyg/Amyg.star_stats.tsv v5/qc/Heart/Heart.star_stats.tsv
 ```
 
 Retain the manual identity-QC review before downstream analysis. All 589 FASTQs have been downloaded and verified.

@@ -52,15 +52,15 @@ def main():
         ids = ''.join(r + '\n' for r in rows.rfid)
         maps = ''.join('\t'.join([r.fastq_1] + ([r.fastq_2] if r.fastq_2 else []) + [r.rfid]) + '\n'
                        for r in rows.itertuples())
-        release = Path(config['version']) / tissue
+        release = Path(config['version']) / 'samples'
         release.mkdir(parents=True, exist_ok=True)
         for directory, name, text in [
             (Path('samples/rat_ids_current'), f'rat_ids-{tissue}.txt', ids),
             (Path('samples/fastq_map_current'), f'fastq_map-{tissue}.txt', maps),
-            (release, 'rat_ids.txt', ids), (release, 'fastq_map.txt', maps),
+            (release, f'rat_ids-{tissue}.txt', ids), (release, f'fastq_map-{tissue}.txt', maps),
         ]:
             (directory / name).write_text(text)
-        rows.to_csv(release / 'sample_metadata.tsv', sep='\t', index=False)
+        rows.to_csv(release / f'sample_metadata-{tissue}.tsv', sep='\t', index=False)
         print(tissue, rows.genotype_status.value_counts().to_dict())
     shutil.copyfile(args.crosswalk, root / 'metadata' / args.crosswalk.name)
 

@@ -30,9 +30,9 @@ else:
 records = []
 for tissue, datasets in config['tissues'].items():
     for dataset in datasets:
-        base = Path(config['version']) / dataset
-        for sample in (base / 'rat_ids.txt').read_text().splitlines():
-            stats = parse_star_log(base / 'star_out' / f'{sample}.Log.final.out')
+        base = Path(config['version'])
+        for sample in (base / 'samples' / f'rat_ids-{dataset}.txt').read_text().splitlines():
+            stats = parse_star_log(base / 'star_out' / dataset / f'{sample}.Log.final.out')
             records.append(dict(
                 tissue=tissue, dataset=dataset, sample_id=sample,
                 input_reads=int(stats['Number of input reads']),

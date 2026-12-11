@@ -7,25 +7,25 @@ localrules:
 
 rule qc_sample_quality_report:
     input:
-        stats=expand('{v}/{dataset}/qc/{dataset}.star_stats.tsv', v=VERSION, dataset=DATASETS),
-        samples=expand('{v}/{dataset}/rat_ids.txt', v=VERSION, dataset=DATASETS),
+        stats=expand('{v}/qc/{dataset}/{dataset}.star_stats.tsv', v=VERSION, dataset=DATASETS),
+        samples=expand('{v}/samples/rat_ids-{dataset}.txt', v=VERSION, dataset=DATASETS),
     output:
-        metrics='reports/sample_quality/sample_metrics.tsv',
-        cutoffs='reports/sample_quality/candidate_cutoff_counts.tsv',
-        candidates='reports/sample_quality/samples_below_2million.tsv',
-        depth_png='reports/sample_quality/uniquely_mapped_depth.png',
-        depth_pdf='reports/sample_quality/uniquely_mapped_depth.pdf',
-        percent_png='reports/sample_quality/unique_mapping_percent.png',
-        percent_pdf='reports/sample_quality/unique_mapping_percent.pdf',
+        metrics=f'{VERSION}/qc/reports/sample_quality/sample_metrics.tsv',
+        cutoffs=f'{VERSION}/qc/reports/sample_quality/candidate_cutoff_counts.tsv',
+        candidates=f'{VERSION}/qc/reports/sample_quality/samples_below_2million.tsv',
+        depth_png=f'{VERSION}/qc/reports/sample_quality/uniquely_mapped_depth.png',
+        depth_pdf=f'{VERSION}/qc/reports/sample_quality/uniquely_mapped_depth.pdf',
+        percent_png=f'{VERSION}/qc/reports/sample_quality/unique_mapping_percent.png',
+        percent_pdf=f'{VERSION}/qc/reports/sample_quality/unique_mapping_percent.pdf',
     script:
         '../reports/sample_quality/review_sample_quality.py'
 
 
 rule qc_identity_report:
     input:
-        expand('{v}/{dataset}/qc/rna_to_geno_summary.tsv', v=VERSION, dataset=DATASETS),
+        expand('{v}/qc/{dataset}/rna_to_geno_summary.tsv', v=VERSION, dataset=DATASETS),
     output:
-        'reports/identity_qc/issues.tsv',
+        f'{VERSION}/qc/reports/identity_qc/issues.tsv',
     script:
         '../reports/identity_qc/summarize.py'
 
@@ -35,14 +35,14 @@ rule qc_mixups_test_snps_vcf:
     Subset to only exon SNPs, SNPs with MAF >= 0.2, and SNPs with <10% missing values.
     """
     input:
-        vcf = lambda w: f"geno/{GENOTYPE_PANELS[w.tissue]}.vcf.gz",
-        vcfi = lambda w: f"geno/{GENOTYPE_PANELS[w.tissue]}.vcf.gz.tbi",
-        regions = "ref/exon_regions.tsv.gz",
+        vcf = GP + ".vcf.gz",
+        vcfi = GP + ".vcf.gz.tbi",
+        regions = EXON_REGIONS,
     output:
-        vcf = "{version}/{tissue}/qc/test_snps.vcf.gz",
-        vcfi = "{version}/{tissue}/qc/test_snps.vcf.gz.tbi",
+        vcf = "{version}/qc/{tissue}/test_snps.vcf.gz",
+        vcfi = "{version}/qc/{tissue}/test_snps.vcf.gz.tbi",
     params:
-        out_dir = "{version}/{tissue}/qc"
+        out_dir = "{version}/qc/{tissue}"
     shell:
         """
         mkdir -p {params.out_dir}
@@ -62,14 +62,14 @@ rule qc_mixups_ASEReadCounter:
         ref = f"{GENOME_PREFIX}.fa",
         refi = f"{GENOME_PREFIX}.fa.fai",
         refd = f"{GENOME_PREFIX}.dict",
-        vcf = "{version}/{tissue}/qc/test_snps.vcf.gz",
-        vcfi = "{version}/{tissue}/qc/test_snps.vcf.gz.tbi",
-        bam = "{version}/{tissue}/star_out/{rat_id}.Aligned.sortedByCoord.out.bam",
-        bai = "{version}/{tissue}/star_out/{rat_id}.Aligned.sortedByCoord.out.bam.bai",
+        vcf = "{version}/qc/{tissue}/test_snps.vcf.gz",
+        vcfi = "{version}/qc/{tissue}/test_snps.vcf.gz.tbi",
+        bam = "{version}/star_out/{tissue}/{rat_id}.Aligned.sortedByCoord.out.bam",
+        bai = "{version}/star_out/{tissue}/{rat_id}.Aligned.sortedByCoord.out.bam.bai",
     output:
-        "{version}/{tissue}/qc/test_snps/{rat_id}.readcounts.txt"
+        "{version}/qc/{tissue}/test_snps/{rat_id}.readcounts.txt"
     params:
-        out_dir = "{version}/{tissue}/qc/test_snps"
+        out_dir = "{version}/qc/{tissue}/test_snps"
     resources:
         mem_mb = 16000,
         runtime = '16h'
@@ -97,15 +97,15 @@ rule qc_mixups_compare_rna_to_vcf:
     similarity per RNA-Seq sample to quickly check for mismatches.
     """
     input:
-        vcf = "{version}/{tissue}/qc/test_snps.vcf.gz",
-        vcfi = "{version}/{tissue}/qc/test_snps.vcf.gz.tbi",
-        counts = lambda w: expand("{{version}}/{{tissue}}/qc/test_snps/{rat_id}.readcounts.txt", rat_id=ids(w.tissue)),
-        samples = "{version}/{tissue}/rat_ids.txt",
+        vcf = "{version}/qc/{tissue}/test_snps.vcf.gz",
+        vcfi = "{version}/qc/{tissue}/test_snps.vcf.gz.tbi",
+        counts = lambda w: expand("{{version}}/qc/{{tissue}}/test_snps/{rat_id}.readcounts.txt", rat_id=ids(w.tissue)),
+        samples = "{version}/samples/rat_ids-{tissue}.txt",
     output:
-        matrix = "{version}/{tissue}/qc/rna_to_geno_similarity.tsv",
-        summary = "{version}/{tissue}/qc/rna_to_geno_summary.tsv",
+        matrix = "{version}/qc/{tissue}/rna_to_geno_similarity.tsv",
+        summary = "{version}/qc/{tissue}/rna_to_geno_summary.tsv",
     params:
-        count_dir = "{version}/{tissue}/qc/test_snps"
+        count_dir = "{version}/qc/{tissue}/test_snps"
     resources:
         runtime = '4h',
         mem_mb = 32000
@@ -123,11 +123,11 @@ rule qc_mixups_compare_rna_to_vcf:
 rule qc_sex_concordance:
     """Compare frozen Xist + Y model predictions to metadata labels."""
     input:
-        expr = "{version}/{tissue}/phenos/output/unnorm/expression.bed",
+        expr = "{version}/pantry/phenotyping/{tissue}/output/unnorm/expression.bed",
         meta = "geno/genotyping_log.csv",
         model = "config/sex_concordance_model.json",
     output:
-        "{version}/{tissue}/qc/{tissue}.sex_concordance.txt",
+        "{version}/qc/{tissue}/{tissue}.sex_concordance.txt",
     shell:
         "OPENBLAS_NUM_THREADS=1 python3 scripts/qc/sex_concordance.py {input.expr:q} {input.meta:q} {output:q} "
         "--dataset {wildcards.tissue:q} --model {input.model:q}"
@@ -140,13 +140,13 @@ rule qc_star_stats:
     generate BAM files, this will produce their .bai files too.
     """
     input:
-        bais = lambda w: expand("{{version}}/{{tissue}}/star_out/{rat_id}.Aligned.sortedByCoord.out.bam.bai", rat_id=ids(w.tissue)),
-        logs = lambda w: expand("{{version}}/{{tissue}}/star_out/{rat_id}.Log.final.out", rat_id=ids(w.tissue)),
-        samples = "{version}/{tissue}/rat_ids.txt",
+        bais = lambda w: expand("{{version}}/star_out/{{tissue}}/{rat_id}.Aligned.sortedByCoord.out.bam.bai", rat_id=ids(w.tissue)),
+        logs = lambda w: expand("{{version}}/star_out/{{tissue}}/{rat_id}.Log.final.out", rat_id=ids(w.tissue)),
+        samples = "{version}/samples/rat_ids-{tissue}.txt",
     output:
-        tsv = "{version}/{tissue}/qc/{tissue}.star_stats.tsv",
+        tsv = "{version}/qc/{tissue}/{tissue}.star_stats.tsv",
     params:
-        star_dir = "{version}/{tissue}/star_out",
+        star_dir = "{version}/star_out/{tissue}",
     shell:
         "python3 scripts/qc/stats_from_star_logs.py {params.star_dir} {input.samples} {output}"
 
@@ -154,19 +154,19 @@ rule qc_star_stats:
 rule qc_sex_concordance_report:
     """Review score distributions and exploratory dataset-held-out sex models."""
     input:
-        expr=expand('{v}/{dataset}/phenos/output/unnorm/expression.bed', v=VERSION, dataset=DATASETS),
+        expr=expand('{v}/pantry/phenotyping/{dataset}/output/unnorm/expression.bed', v=VERSION, dataset=DATASETS),
         meta='geno/genotyping_log.csv',
         config='config/config.yaml',
     output:
-        html='reports/sex_concordance/index.html',
-        pdf='reports/sex_concordance/datasets.pdf',
-        samples='reports/sex_concordance/samples.tsv',
-        summary='reports/sex_concordance/datasets.tsv',
-        models='reports/sex_concordance/models.tsv',
+        html=f'{VERSION}/qc/reports/sex_concordance/index.html',
+        pdf=f'{VERSION}/qc/reports/sex_concordance/datasets.pdf',
+        samples=f'{VERSION}/qc/reports/sex_concordance/samples.tsv',
+        summary=f'{VERSION}/qc/reports/sex_concordance/datasets.tsv',
+        models=f'{VERSION}/qc/reports/sex_concordance/models.tsv',
     threads: 1
     resources:
         mem_mb=4000,
-        tmpdir='reports/sex_concordance/tmp',
+        tmpdir=f'{VERSION}/qc/reports/sex_concordance/tmp',
     shell:
         'OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLCONFIGDIR=.snakemake/matplotlib '
-        'python reports/sex_concordance/build_report.py --config {input.config:q}'
+        'python reports/sex_concordance/build_report.py --config {input.config:q} --outdir $(dirname {output.html:q})'

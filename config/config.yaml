@@ -55,7 +55,7 @@ modalities:
 cross_modality: true
 
 pantry:
-  source: ~/tools/Pantry
+  source: ~/gdml/pantry/Pantry
   phenotyping:
     fragment_length_mean: 200
     fragment_length_sd: 50
@@ -64,8 +64,8 @@ pantry:
   merge_products:
     expression: ["expression/{sample}"]
     splicing: ["splicing/{sample}.junc"]
-    # MAJIQ builds a joint splice graph per tissue, so reuse BAMs and indexes.
-    intron_retention: ["bam/{sample}.bam", "bam/{sample}.bam.bai"]
+    # The merge stage always links BAMs and indexes. MAJIQ rebuilds per tissue.
+    intron_retention: []
     stability:
       [
         "stability/{sample}.exonic.counts.txt",
@@ -77,7 +77,7 @@ pantry:
       - "alt_TSS_polyA/grp_2.downstream/{sample}"
       - "alt_TSS_polyA/grp_2.upstream/{sample}"
   pheast:
-    twas_snps: geno/ratgtex_v5_round11_3.LD_SNPs.txt
+    twas_snps: v5/geno/ratgtex_v5_round11_3.LD_SNPs.txt
 
 # Dataset properties; these names identify source datasets, not merged tissues.
 datasets:

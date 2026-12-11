@@ -1,6 +1,13 @@
 localrules:
     # individual_vcf,
 
+STAR_INDEX_DIR = f"{REF_DIR}/star_index_{{read_length}}"
+
+
+def star_index_dir(wildcards):
+    return STAR_INDEX_DIR.format(read_length=config['datasets'][wildcards.tissue]['read_length'])
+
+
 rule star_index:
     """Generate the index for STAR.
     A different index is generated for each read length.
@@ -10,9 +17,9 @@ rule star_index:
         gtf = f"{ANNO_PREFIX}.gtf",
     output:
         # Among others:
-        "ref/star_index_{read_length}/SAindex"
+        STAR_INDEX_DIR + "/SAindex"
     params:
-        outdir = "ref/star_index_{read_length}",
+        outdir = STAR_INDEX_DIR,
         overhang = lambda w: int(w.read_length) - 1
     threads: 8
     resources:
@@ -37,14 +44,11 @@ rule individual_vcf:
     This is used by STAR to consider the individual's variants for better alignment.
     """
     input:
-        "geno/{genotype_panel}.vcf.gz"
+        GP + ".vcf.gz"
     output:
-        "geno/individual/{genotype_panel}/{rat_id}.vcf.gz"
-    params:
-        outdir = "geno/individual/{genotype_panel}"
+        f"{VERSION}/geno/individual/{G['panel']}/{{rat_id}}.vcf.gz"
     shell:
         """
-        mkdir -p {params.outdir}
         bcftools view -s {wildcards.rat_id} --min-ac=1 -O z -o {output} {input}
         """
 
@@ -90,19 +94,19 @@ def read_groups(wildcards, input):
 rule star_align:
     """Align RNA-Seq reads for a sample using STAR."""
     input:
-        fastq_map = "{version}/{tissue}/fastq_map.txt",
+        fastq_map = "{version}/samples/fastq_map-{tissue}.txt",
         fastq = fastq_input,
-        vcf = lambda w: f"geno/individual/{GENOTYPE_PANELS[w.tissue]}/{w.rat_id}.vcf.gz",
-        index = lambda w: f"ref/star_index_{config['datasets'][w.tissue]['read_length']}/SAindex"
+        vcf = rules.individual_vcf.output[0],
+        index = lambda w: star_index_dir(w) + "/SAindex"
     output:
-        coord = "{version}/{tissue}/star_out/{rat_id}.Aligned.sortedByCoord.out.bam",
-        log = "{version}/{tissue}/star_out/{rat_id}.Log.final.out",
+        coord = "{version}/star_out/{tissue}/{rat_id}.Aligned.sortedByCoord.out.bam",
+        log = "{version}/star_out/{tissue}/{rat_id}.Log.final.out",
     params:
         fastq_list = fastq_star_param,
-        index_dir = lambda w: f"ref/star_index_{config['datasets'][w.tissue]['read_length']}",
-        prefix = "{version}/{tissue}/star_out/{rat_id}.",
+        index_dir = star_index_dir,
+        prefix = "{version}/star_out/{tissue}/{rat_id}.",
         read_groups = read_groups,
-        out_dir = "{version}/{tissue}/star_out"
+        out_dir = "{version}/star_out/{tissue}"
     threads: 16
     resources:
         mem_mb = 60000,
@@ -129,9 +133,9 @@ rule star_align:
 rule index_bam:
     """Index a BAM file."""
     input:
-        "{version}/{tissue}/star_out/{basename}.bam",
+        "{version}/star_out/{tissue}/{basename}.bam",
     output:
-        "{version}/{tissue}/star_out/{basename}.bam.bai",
+        "{version}/star_out/{tissue}/{basename}.bam.bai",
     params:
         add_threads = 8 - 1,
     threads: 8

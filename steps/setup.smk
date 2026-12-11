@@ -33,6 +33,7 @@ def load_fastq_map(map_file: Path, fastq_dir: Path, paired_end=None) -> dict:
 
 
 VERSION = config["version"]
+REF_DIR = f"{VERSION}/ref"
 GENOME_PREFIX = config["ref_genome"].removesuffix(".fa")
 ANNO_PREFIX = config["ref_anno"].removesuffix(".gtf")
 import sys
@@ -52,6 +53,4 @@ def dataset_fastqs(dataset):
     """Load a dataset's map only when alignment requests it."""
     settings = config['datasets'][dataset]
     return load_fastq_map(
-        f"{VERSION}/{dataset}/fastq_map.txt", Path(settings['fastq_path']), settings.get('paired_end'))
-
-GENOTYPE_PANELS = {name: config['genotypes']['panel'] for name in DATASETS + TISSUES}
+        f"{VERSION}/samples/fastq_map-{dataset}.txt", Path(settings['fastq_path']), settings.get('paired_end'))

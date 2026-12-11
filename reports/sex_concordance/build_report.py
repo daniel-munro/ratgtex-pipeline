@@ -18,27 +18,28 @@ from sklearn.linear_model import LogisticRegression
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--config', default='config/config.yaml')
-    p.add_argument('--outdir', default='reports/sex_concordance')
+    p.add_argument('--outdir', type=Path)
     args = p.parse_args()
     config = yaml.safe_load(Path(args.config).read_text())
-    out = Path(args.outdir)
+    out = args.outdir or Path(config['version']) / 'qc/reports/sex_concordance'
     out.mkdir(parents=True, exist_ok=True)
     cap = config.get('sex_concordance', {}).get('max_tpm', 5)
     cutoff = config.get('sex_concordance', {}).get('tpm_cutoff', 30)
     meta = pd.read_csv('geno/genotyping_log.csv', dtype=str).drop_duplicates('rfid', keep='last').set_index('rfid')['sex']
+    datasets = list(dict.fromkeys(dataset for members in config['tissues'].values() for dataset in members))
     frames = []
-    for dataset in config['datasets']:
-        path = Path(config['version']) / dataset / 'phenos/output/unnorm/expression.bed'
+    for dataset in datasets:
+        path = Path(config['version']) / 'pantry/phenotyping' / dataset / 'output/unnorm/expression.bed'
         # Stream the BED to retain only chrY and Xist, avoiding large whole-tissue matrices.
         with path.open() as f:
             header = next(f)
-            lines = [line for line in f if line.startswith('chrY\t') or line.split('\t', 4)[3] == 'Xist']
+            lines = [line for line in f if line.startswith('chrY\t') or line.split('\t', 4)[3] in {'Xist', 'expression~Xist'}]
         expr = pd.read_csv(io.StringIO(header + ''.join(lines)), sep='\t').set_index('phenotype_id')
         y = expr.loc[expr['#chr'] == 'chrY'].iloc[:, 3:].astype(float)
-        xist = expr.loc['Xist'].iloc[3:].astype(float)
+        xist = expr.loc[expr.index.isin(['Xist', 'expression~Xist'])].iloc[0, 3:].astype(float)
         if y.empty or not np.isfinite(y.to_numpy()).all() or (y < 0).any().any() or not np.isfinite(xist).all() or (xist < 0).any():
             raise ValueError(f'{dataset}: invalid sex-marker TPM')
-        df = pd.DataFrame({'score': y.clip(upper=cap).sum(), 'Xist': xist})
+        df = pd.DataFrame({'score': y.clip(upper=cap).sum(), 'Xist': xist.iloc[0]})
         df['dataset'] = dataset
         df['label'] = meta.reindex(df.index)
         df['sample'] = df.index
@@ -50,7 +51,7 @@ def main():
     # Fixed feature definitions and regularization; no tuning using held-out labels.
     models = {'y_logistic': ['score'], 'xy_logistic': ['score', 'Xist']}
     coefficients = []
-    for dataset in config['datasets']:
+    for dataset in datasets:
         test = data.dataset.eq(dataset)
         train = ~test & ~data['sample'].isin(data.loc[test, 'sample']) & data.label.isin(['F', 'M'])
         if data.loc[train, 'label'].nunique() != 2:

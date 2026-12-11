@@ -42,7 +42,7 @@ args = parser.parse_args()
 
 stats = {}
 
-with open(f"{args.version}/{args.tissue}/rat_ids.txt", "r") as f:
+with open(f"{args.version}/samples/rat_ids-{args.tissue}.txt", "r") as f:
     ids = f.read().splitlines()
 
 with open("config/config.yaml") as handle:
@@ -52,12 +52,13 @@ read_length = config["read_length"]
 fastq_path = Path(config["fastq_path"])
 paired = config.get("paired_end", None)
 genotype_panel = workflow_config["genotypes"]["panel"]
+genotype_vcf = Path(args.version) / 'geno' / f'{genotype_panel}.vcf.gz'
 
 print(f"INFO: Paired-end configuration: {paired}")
 print(f"INFO: Read length is set to {read_length} in config/config.yaml. Ensure this is correct.")
-print(f"INFO: Using geno/{genotype_panel}.vcf.gz")
+print(f"INFO: Using {genotype_vcf}")
 
-map_file = f"{args.version}/{args.tissue}/fastq_map.txt"
+map_file = f"{args.version}/samples/fastq_map-{args.tissue}.txt"
 fastqs = load_fastq_lists(map_file, fastq_path, paired)
 
 for rat_id in ids:
@@ -76,7 +77,7 @@ for rat_id in ids:
             raise FileNotFoundError(f"{fastq} not found")
 print("PASS: All necessary FASTQ files exist")
 
-vcf = pysam.VariantFile(f"geno/{genotype_panel}.vcf.gz")
+vcf = pysam.VariantFile(str(genotype_vcf))
 samples = list(vcf.header.samples)
 missing = [id for id in ids if not id in samples]
 if len(missing) > 0:

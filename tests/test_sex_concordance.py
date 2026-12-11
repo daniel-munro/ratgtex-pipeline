@@ -25,6 +25,9 @@ class SexPredictionTests(unittest.TestCase):
             self.assertEqual(result.loc['A', 'TPM'], 5)
             self.assertAlmostEqual(result.loc['A', 'p_male'], .5)
             self.assertEqual(result.pred.tolist(), ['M', 'F'])
+            bed.write_text(bed.read_text().replace('\tXist\t', '\texpression~Xist\t'))
+            v2_result, _, _ = qc.predict(bed, model, 'test')
+            self.assertTrue(result.equals(v2_result))
             with self.assertRaises(KeyError):
                 qc.predict(bed, model, 'unknown')
             bed.write_text(bed.read_text().replace('\t100\t1', '\t-1\t1'))

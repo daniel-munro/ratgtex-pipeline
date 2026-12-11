@@ -5,13 +5,15 @@ sys.path.insert(0, str(Path(workflow.basedir) / 'scripts'))
 from workflow_config import datasets
 
 G = config['genotypes']
-GP = f"geno/{G['panel']}"
+GP = f"{VERSION}/geno/{G['panel']}"
 GI = GP + '.work'
 GC = [str(c) for c in G['chromosomes']]
 if not GC or [int(c) for c in GC] != sorted(set(int(c) for c in GC)) or any(int(c) not in range(1, 21) for c in GC):
     raise ValueError('Genotype chromosomes must be unique autosomes 1-20 in numeric order')
 GSOURCE = G['source_prefix']
 GEXONS = GP + '.all_rats_exons'
+COLLAPSED_ANNO = f"{REF_DIR}/{Path(ANNO_PREFIX).name}.genes.gtf"
+EXON_REGIONS = f"{REF_DIR}/exon_regions.tsv.gz"
 GLD = GP + '.LDREF/' + G['ld_reference_tissue'] + '_' + config['version'] + '.chr{chrom}'
 if G['ld_reference_tissue'] not in config['tissues']:
     raise ValueError('genotypes.ld_reference_tissue must be a configured analysis tissue')
@@ -20,20 +22,20 @@ rule genotypes:
     input:
         expand(GP + '.{ext}', ext=['pgen', 'pvar', 'psam']),
         GP + '.vcf.gz', GP + '.vcf.gz.tbi', GP + '.alleles.tsv.gz',
-        expand(config['version'] + '/{tissue}/geno.{ext}', tissue=list(config['tissues']), ext=['bed', 'bim', 'fam']),
+        expand(config['version'] + '/geno/{tissue}/geno.{ext}', tissue=list(config['tissues']), ext=['bed', 'bim', 'fam']),
         expand(GLD + '.{ext}', chrom=GC, ext=['bed', 'bim', 'fam']),
         GP + '.LD_SNPs.txt'
 
 rule twas_ld_reference:
     """Split current tissue hardcalls into the chromosome panels used by FUSION."""
     input:
-        multiext(config['version'] + '/' + G['ld_reference_tissue'] + '/geno', '.bed', '.bim', '.fam')
+        multiext(config['version'] + '/geno/' + G['ld_reference_tissue'] + '/geno', '.bed', '.bim', '.fam')
     output:
         multiext(GLD, '.bed', '.bim', '.fam')
     wildcard_constraints:
         chrom='|'.join(GC)
     params:
-        source=config['version'] + '/' + G['ld_reference_tissue'] + '/geno',
+        source=config['version'] + '/geno/' + G['ld_reference_tissue'] + '/geno',
         prefix=GLD
     threads: 4
     resources:
@@ -56,7 +58,7 @@ rule twas_ld_snps:
 
 rule genotype_sample_map:
     input:
-        samples=expand(config['version'] + '/{dataset}/rat_ids.txt', dataset=datasets(config)),
+        samples=expand(config['version'] + '/samples/rat_ids-{dataset}.txt', dataset=datasets(config)),
         psams=[GSOURCE.format(chrom=c) + '.psam' for c in GC],
         metadata=G['metadata']
     output:
@@ -179,11 +181,11 @@ rule pgen_to_plink:
     """Apply frequency/count filters within each tissue, then write hardcalls."""
     input:
         panel=multiext(GP, '.pgen', '.pvar', '.psam'),
-        samples='{version}/{tissue}/rat_ids.txt'
+        samples='{version}/samples/rat_ids-{tissue}.txt'
     output:
-        multiext('{version}/{tissue}/geno', '.bed', '.bim', '.fam')
+        multiext('{version}/geno/{tissue}/geno', '.bed', '.bim', '.fam')
     params:
-        prefix='{version}/{tissue}/geno'
+        prefix='{version}/geno/{tissue}/geno'
     threads: 4
     resources:
         mem_mb=8000,
@@ -204,7 +206,7 @@ rule genotype_all_rats_exon_chromosome:
         source=lambda w: [GSOURCE.format(chrom=w.chrom) + '.' + ext for ext in ['pgen', 'pvar', 'psam']],
         extract=rules.genotype_variant_plan.output.extract,
         reference=rules.genotype_variant_plan.output.reference,
-        regions='ref/exon_regions.tsv.gz'
+        regions=EXON_REGIONS
     output:
         vcf=GI + '/chr{chrom}/all_rats_exons.vcf.gz',
         index=GI + '/chr{chrom}/all_rats_exons.vcf.gz.tbi'
@@ -258,7 +260,7 @@ rule collapse_annotation:
     input:
         config["ref_anno"]
     output:
-        config["ref_anno"].removesuffix(".gtf") + ".genes.gtf"
+        COLLAPSED_ANNO
     shell:
         "python3 scripts/setup/collapse_annotation.py {input} {output}"
 
@@ -266,9 +268,9 @@ rule collapse_annotation:
 rule qc_mixups_exon_regions:
     """Get all exon regions from gene annotations"""
     input:
-        config["ref_anno"].removesuffix(".gtf") + ".genes.gtf"
+        COLLAPSED_ANNO
     output:
-        "ref/exon_regions.tsv.gz"
+        EXON_REGIONS
     shell:
         """grep -v '^#' {input} | awk '$3=="exon"' | cut -f1,4,5 | gzip -c > {output}"""
 

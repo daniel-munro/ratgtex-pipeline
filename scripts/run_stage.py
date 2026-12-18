@@ -12,7 +12,7 @@ from workflow_config import datasets, phenotype_config, tissue_config, write_con
 
 ROOT = Path(__file__).resolve().parents[1]
 PANTRY_STAGES = ['pantry_setup', 'pantry_sources', 'pantry_merge_setup', 'pantry_tissues',
-                 'pheast_qtl', 'pheast_twas']
+                 'pheast', 'pheast_qtl', 'pheast_twas']
 STAGES = ['setup', 'genotypes', 'align', 'identity_qc', *PANTRY_STAGES, 'qtl_extra']
 
 
@@ -97,26 +97,23 @@ def prepare_link(source, destination):
         os.utime(destination, ns=(timestamp, timestamp), follow_symlinks=False)
 
 
-def manifest_path(project, name, scope):
-    return project / f'{name}{scope}.yml'
-
-
-def pantry_setup(config, root, tissues=None, scope=''):
-    """Generate stage manifests and connect reviewed RatGTEx alignments."""
-    tissues = tissues if tissues is not None else list(config['tissues'])
+def pantry_setup(config, root, tissues=None):
+    """Generate release manifests and connect the selected reviewed alignments."""
+    release_tissues = list(config['tissues'])
+    tissues = release_tissues if tissues is None else tissues
     version = root / config['version']
     project = version / 'pantry'
     samples = validated_samples(config, version, tissues)
-    sources = source_members(config, tissues)
+    sources = source_members(config, release_tissues)
 
     def write_manifest(path, manifest):
         path.parent.mkdir(parents=True, exist_ok=True)
         write_if_changed(path, yaml.safe_dump(manifest, sort_keys=False))
 
     if sources:
-        write_manifest(manifest_path(project, 'phenotyping.sources', scope), phenotype_config(config, sources, root))
-    write_manifest(manifest_path(project, 'project', scope), tissue_config(
-        config, tissues, root, splicing_group=scope.removeprefix('.') or 'release'))
+        write_manifest(project / 'phenotyping.sources.yml', phenotype_config(config, sources, root))
+    write_manifest(project / 'project.yml', tissue_config(
+        config, release_tissues, root, splicing_group='release'))
     for name, sample_ids in samples.items():
         for animal in sample_ids:
             for suffix in ['', '.bai']:
@@ -165,6 +162,19 @@ def source_targets(config, version, sources):
                 yield str(phenotyping / 'intermediate' / relative)
 
 
+def tissue_targets(manifest, tissues):
+    """Expand Pantry's default phenotype outputs for the selected tissues."""
+    settings = manifest['phenotyping']
+    files = [filename for group in settings['modality_groups'].values() for filename in group['files']]
+    for enabled, modality in [
+        (settings.get('laddr', {}).get('enabled', False), 'latent_residual'),
+        (settings.get('cross_modality', False), 'cross_modality'),
+    ]:
+        if enabled:
+            files.extend(f'{modality}.{suffix}' for suffix in ('bed.gz', 'bed.gz.tbi', 'phenotype_groups.txt'))
+    return [f'phenotyping/{tissue}/output/{filename}' for tissue in tissues for filename in files]
+
+
 def pheast_targets(manifest, tissue, analysis):
     settings = manifest['pheast']
     directory = Path('pheast') / tissue / 'output' / analysis
@@ -207,7 +217,6 @@ def run(config, stage, config_path, args):
         return
 
     tissues = selected_tissues(config, selection)
-    scope = '.' + '-'.join(tissues) if selection else ''
     version = ROOT / config['version']
     project = version / 'pantry'
     workflow = Path(config['pantry']['source']).expanduser().resolve() / 'workflow'
@@ -215,7 +224,7 @@ def run(config, stage, config_path, args):
         if args.dry_run or args.plan:
             print(f'{stage} preview for ' + ', '.join(tissues))
         elif stage == 'pantry_setup':
-            pantry_setup(config, ROOT, tissues, scope)
+            pantry_setup(config, ROOT, tissues)
         else:
             pantry_merge_setup(config, ROOT, tissues)
     elif stage == 'pantry_sources':
@@ -224,19 +233,25 @@ def run(config, stage, config_path, args):
             print('No merged tissues selected for source phenotyping.')
             return
         targets = list(source_targets(config, version, sources))
-        run_snakemake(targets, manifest_path(project, 'phenotyping.sources', scope), args,
-                      cwd=project, snakefile=workflow / 'phenotyping.smk')
-    elif stage == 'pantry_tissues':
-        run_snakemake([], manifest_path(project, 'project', scope), args,
+        run_snakemake(targets, project / 'phenotyping.sources.yml', args,
                       cwd=project, snakefile=workflow / 'phenotyping.smk')
     else:
-        analysis = stage.removeprefix('pheast_')
-        path = manifest_path(project, 'project', scope)
-        manifest = (tissue_config(config, tissues, ROOT, splicing_group=scope.removeprefix('.') or 'release')
+        path = project / 'project.yml'
+        if stage == 'pantry_tissues' and not selection:
+            run_snakemake([], path, args, cwd=project, snakefile=workflow / 'phenotyping.smk')
+            return
+        manifest = (tissue_config(config, list(config['tissues']), ROOT, splicing_group='release')
                     if args.plan else yaml.safe_load(path.read_text()))
-        targets = [target for tissue in manifest['datasets']
-                   for target in pheast_targets(manifest, tissue, analysis)]
-        run_snakemake(targets, path, args, cwd=project, snakefile=workflow / 'pheast.smk')
+        if stage == 'pantry_tissues':
+            targets = tissue_targets(manifest, tissues)
+            snakefile = 'phenotyping.smk'
+        else:
+            analyses = ('qtl', 'twas') if stage == 'pheast' else (stage.removeprefix('pheast_'),)
+            targets = [target for tissue in (tissues if selection else manifest['datasets'])
+                       for analysis in analyses
+                       for target in pheast_targets(manifest, tissue, analysis)]
+            snakefile = 'pheast.smk'
+        run_snakemake(targets, path, args, cwd=project, snakefile=workflow / snakefile)
 
 
 def main():

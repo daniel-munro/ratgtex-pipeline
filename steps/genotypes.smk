@@ -14,28 +14,24 @@ GSOURCE = G['source_prefix']
 GEXONS = GP + '.all_rats_exons'
 COLLAPSED_ANNO = f"{REF_DIR}/{Path(ANNO_PREFIX).name}.genes.gtf"
 EXON_REGIONS = f"{REF_DIR}/exon_regions.tsv.gz"
-GLD = GP + '.LDREF/' + G['ld_reference_tissue'] + '_' + config['version'] + '.chr{chrom}'
-if G['ld_reference_tissue'] not in config['tissues']:
-    raise ValueError('genotypes.ld_reference_tissue must be a configured analysis tissue')
+GLD = GP + '.LDREF/RatGTEx_' + VERSION + '.chr{chrom}'
 
 rule genotypes:
     input:
         expand(GP + '.{ext}', ext=['pgen', 'pvar', 'psam']),
         GP + '.vcf.gz', GP + '.vcf.gz.tbi', GP + '.alleles.tsv.gz',
         expand(config['version'] + '/geno/{tissue}/geno.{ext}', tissue=list(config['tissues']), ext=['bed', 'bim', 'fam']),
-        expand(GLD + '.{ext}', chrom=GC, ext=['bed', 'bim', 'fam']),
-        GP + '.LD_SNPs.txt'
+        expand(GLD + '.{ext}', chrom=GC, ext=['bed', 'bim', 'fam'])
 
 rule twas_ld_reference:
-    """Split current tissue hardcalls into the chromosome panels used by FUSION."""
+    """Filter hardcalls across the full release cohort for each FUSION chromosome panel."""
     input:
-        multiext(config['version'] + '/geno/' + G['ld_reference_tissue'] + '/geno', '.bed', '.bim', '.fam')
+        multiext(GP, '.pgen', '.pvar', '.psam')
     output:
         multiext(GLD, '.bed', '.bim', '.fam')
     wildcard_constraints:
         chrom='|'.join(GC)
     params:
-        source=config['version'] + '/geno/' + G['ld_reference_tissue'] + '/geno',
         prefix=GLD
     threads: 4
     resources:
@@ -43,18 +39,13 @@ rule twas_ld_reference:
         tmpdir=GI + '/tmp'
     shell:
         """
-        plink2 --bfile {params.source:q} --chr {wildcards.chrom} --make-bed --output-chr 26 \
+        plink2 --pfile {GP:q} --chr {wildcards.chrom} --make-bed \
+            --threads {threads} --memory {resources.mem_mb} --out {params.prefix:q}.hardcalls
+        plink2 --bfile {params.prefix:q}.hardcalls --mac 2 --max-alleles 2 \
+            --make-bed --output-chr 26 \
             --threads {threads} --memory {resources.mem_mb} --out {params.prefix:q}
+        rm {params.prefix:q}.hardcalls.bed {params.prefix:q}.hardcalls.bim {params.prefix:q}.hardcalls.fam
         """
-
-rule twas_ld_snps:
-    """Use precisely the variant IDs in the LD reference, in chromosome order."""
-    input:
-        expand(GLD + '.bim', chrom=GC)
-    output:
-        GP + '.LD_SNPs.txt'
-    shell:
-        "awk '{{print $2}}' {input:q} > {output:q}"
 
 rule genotype_sample_map:
     input:

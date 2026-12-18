@@ -56,9 +56,7 @@ def tissue_config(config, names, root, *, splicing_group):
     version = root / config['version']
     manifest = phenotype_config(config, names, root, splicing_group=splicing_group,
                                 cross_modality=config['cross_modality'])
-    pheast = dict(config['pantry']['pheast'])
-    if 'twas_snps' in pheast:
-        pheast['twas_snps'] = str(root / pheast['twas_snps'])
+    pheast = dict(config['pantry'].get('pheast', {}))
     pheast.update(
         chromosomes=[f'chr{chrom}' for chrom in config['genotypes']['chromosomes']],
         modalities={m: {'grouped': s['grouped']} for m, s in config['modalities'].items()},

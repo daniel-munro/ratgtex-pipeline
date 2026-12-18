@@ -83,6 +83,7 @@ class StageTests(unittest.TestCase):
             self.assertEqual(settings['samples_file'], str(self.paths / f'rat_ids-{name}.txt'))
             self.assertEqual(settings['pheast']['geno_prefix'], str(self.version / 'geno' / name / 'geno'))
         self.assertEqual(tissues['pheast']['chromosomes'], [f'chr{i}' for i in range(1, 21)])
+        self.assertNotIn('twas_snps', tissues['pheast'])
         self.assertIn('cross_modality', tissues['pheast']['modalities'])
         self.assertEqual(list(tissues['pheast']['analyses']), ['qtl', 'twas'])
         self.assertFalse((self.project / 'Snakefile').exists())
@@ -125,23 +126,25 @@ class StageTests(unittest.TestCase):
             run_stage.pantry_setup(self.config, self.root)
         self.assertFalse(self.project.exists())
 
-    def test_stage_dispatch_and_pilot_isolation(self):
+    def test_stage_dispatch_uses_release_manifests_for_subsets(self):
         config_path = self.root / 'config.yaml'
         args = SimpleNamespace(profile='slurm', jobs=10, dry_run=False, plan=False,
-                               tissue=['Single', 'Combined'])
+                               tissue=['Combined'])
         with patch.object(run_stage, 'ROOT', self.root), patch.object(run_stage.subprocess, 'run') as mock:
             run_stage.setup(self.config, self.root)
             run_stage.run(self.config, 'pantry_setup', config_path, args)
             mock.assert_not_called()
-            pilot = yaml.safe_load((self.project / 'project.Combined-Single.yml').read_text())
-            self.assertEqual(pilot['splicing_groups'], {'Combined-Single': ['Combined', 'Single']})
-            self.assertFalse((self.project / 'project.yml').exists())
+            release = yaml.safe_load((self.project / 'project.yml').read_text())
+            self.assertEqual(release['splicing_groups'], {'release': ['Combined', 'Single']})
+            self.assertFalse((self.project / 'phenotyping/Single/intermediate').exists())
+            self.assertEqual(sorted(path.name for path in self.project.glob('*.yml')),
+                             ['phenotyping.sources.yml', 'project.yml'])
             args.dry_run = True
             for stage, snakefile, manifest in [
-                ('pantry_sources', 'phenotyping.smk', 'phenotyping.sources.Combined-Single.yml'),
-                ('pantry_tissues', 'phenotyping.smk', 'project.Combined-Single.yml'),
-                ('pheast_qtl', 'pheast.smk', 'project.Combined-Single.yml'),
-                ('pheast_twas', 'pheast.smk', 'project.Combined-Single.yml'),
+                ('pantry_sources', 'phenotyping.smk', 'phenotyping.sources.yml'),
+                ('pantry_tissues', 'phenotyping.smk', 'project.yml'),
+                ('pheast_qtl', 'pheast.smk', 'project.yml'),
+                ('pheast_twas', 'pheast.smk', 'project.yml'),
             ]:
                 with self.subTest(stage=stage):
                     mock.reset_mock()
@@ -153,23 +156,60 @@ class StageTests(unittest.TestCase):
                     self.assertIn(str(self.project / manifest), cmd)
                     self.assertIn('--dry-run', cmd)
                     targets = cmd[1:cmd.index('--snakefile')]
+                    self.assertNotIn('Single', {target.split('/')[1] for target in targets})
+                    if stage == 'pantry_sources':
+                        self.assertEqual({target.split('/')[1] for target in targets}, {'First', 'Second'})
+                    if stage == 'pantry_tissues':
+                        self.assertIn('phenotyping/Combined/output/expression.bed.gz', targets)
+                        self.assertIn('phenotyping/Combined/output/splicing.bed.gz.tbi', targets)
+                        self.assertIn('phenotyping/Combined/output/cross_modality.phenotype_groups.txt', targets)
                     if stage == 'pheast_qtl':
                         self.assertIn('pheast/Combined/output/qtl/genotype_qc.tsv', targets)
-                        self.assertIn('pheast/Single/output/qtl/genotype_qc.tsv', targets)
                         self.assertIn('pheast/Combined/output/qtl/cross_modality.cis_independent_qtl.txt.gz', targets)
                         self.assertTrue(all('/output/qtl/' in target for target in targets))
                     if stage == 'pheast_twas':
                         self.assertIn('pheast/Combined/output/twas/expression.tar.bz2', targets)
-                        self.assertIn('pheast/Single/output/twas/expression.tar.bz2', targets)
                         self.assertTrue(all('/output/twas/' in target and 'cross_modality' not in target
                                             for target in targets))
+            args.tissue = ['Single', 'Combined']
+            run_stage.run(self.config, 'pantry_tissues', config_path, args)
+            cmd = mock.call_args.args[0]
+            self.assertEqual({target.split('/')[1] for target in cmd[1:cmd.index('--snakefile')]},
+                             {'Combined', 'Single'})
+
             args.tissue = None
+            run_stage.run(self.config, 'pantry_tissues', config_path, args)
+            self.assertEqual(mock.call_args.args[0][1], '--snakefile')
             for stage in ['genotypes', 'align', 'identity_qc', 'qtl_extra']:
                 mock.reset_mock()
                 run_stage.run(self.config, stage, config_path, args)
                 mock.assert_called_once()
                 self.assertEqual(mock.call_args.kwargs['cwd'], self.root)
                 self.assertEqual(mock.call_args.args[0][1], stage)
+
+    def test_combined_pheast_requests_both_analyses_in_one_invocation(self):
+        self.prepare_pantry()
+        config_path = self.root / 'config.yaml'
+        args = SimpleNamespace(profile='slurm', jobs=20, dry_run=True, plan=False)
+        with patch.object(run_stage, 'ROOT', self.root), patch.object(run_stage.subprocess, 'run') as mock:
+            for selection in [None, ['Combined']]:
+                with self.subTest(selection=selection):
+                    args.tissue = selection
+                    targets_by_stage = {}
+                    for stage in ['pheast_qtl', 'pheast_twas', 'pheast']:
+                        mock.reset_mock()
+                        run_stage.run(self.config, stage, config_path, args)
+                        mock.assert_called_once()
+                        cmd = mock.call_args.args[0]
+                        targets_by_stage[stage] = set(cmd[1:cmd.index('--snakefile')])
+                    combined = targets_by_stage['pheast']
+                    self.assertEqual(combined, targets_by_stage['pheast_qtl'] | targets_by_stage['pheast_twas'])
+                    requested_tissues = set(selection or self.config['tissues'])
+                    self.assertEqual({target.split('/')[1] for target in combined}, requested_tissues)
+                    self.assertEqual({target.split('/')[3] for target in combined}, {'qtl', 'twas'})
+                    self.assertEqual(mock.call_args.kwargs['cwd'], self.project)
+                    self.assertEqual(Path(cmd[cmd.index('--snakefile') + 1]).name, 'pheast.smk')
+                    self.assertEqual(cmd[cmd.index('--jobs') + 1], '20')
 
     def test_general_setup_only_generates_sample_inputs_and_lists(self):
         directory = self.root / 'config'

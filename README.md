@@ -146,7 +146,7 @@ Then proceed in the order below. General setup assembles **combined-tissue** lis
 | Step | Stage or manual action | Result / prerequisite |
 | ---- | ---------------------- | --------------------- |
 | 1 | `setup` | Assemble combined-tissue sample lists/maps and export `config/datasets.txt` and `tissues.txt`. Reads the manually supplied source files. |
-| 2 | `genotypes` | Prepare the shared round 11.3 PGEN panel, indexed consumer VCF, allele table, tissue BED/BIM/FAM files, and TWAS LD reference/SNP list. |
+| 2 | `genotypes` | Prepare the shared round 11.3 PGEN panel, indexed consumer VCF, allele table, tissue BED/BIM/FAM files, and TWAS LD reference. |
 | 3 | `align` | Align source datasets using individual genotype VCFs and generate the sample-quality report. |
 | 4 | Manual depth review, then `identity_qc` | Apply reviewed depth exclusions before comparing RNA and genotype identities. |
 | 5 | Manual identity review | Apply exclusions and relabeling, then rerun affected setup, genotypes, alignment, and QC. |
@@ -154,7 +154,7 @@ Then proceed in the order below. General setup assembles **combined-tissue** lis
 | 7 | `pantry_sources` | Build per-sample products for the constituent datasets of merged tissues and their unnormalized expression for sex concordance. |
 | 8 | `pantry_merge_setup` | Link completed source products into the combined tissues. |
 | 9 | `pantry_tissues` | Build tissue phenotypes, shared LeafCutter clusters, and cross-modality BEDs. |
-| 10 | `pheast_qtl` and `pheast_twas` | Run cis-QTL mapping and TWAS per tissue with its filtered PLINK fileset. |
+| 10 | `pheast` | Run cis-QTL mapping and TWAS per tissue with its filtered PLINK fileset. |
 | 11 | `qtl_extra` | Generate significant pairs, expression p-values, aFC, and trans-QTL results after Pheast QTL. |
 
 From the RatGTEx repository:
@@ -173,8 +173,7 @@ python scripts/run_stage.py pantry_sources -n
 python scripts/run_stage.py pantry_merge_setup
 python scripts/run_stage.py pantry_tissues -n
 conda activate pheast
-python scripts/run_stage.py pheast_qtl -n
-python scripts/run_stage.py pheast_twas -n
+python scripts/run_stage.py pheast -n
 # Activate the RatGTEx environment for its supplementary analyses.
 python scripts/run_stage.py qtl_extra -n
 ```
@@ -209,7 +208,7 @@ python scripts/run_stage.py pantry_tissues --tissue Brain -n
 snakemake v5/qtl_extra/Brain/Brain.expression.cis_qtl_signif.txt.gz --profile slurm -j10 -n
 ```
 
-The last command requests one output from `qtl_extra`; the aggregate stage also generates expression p-values, aFC, and trans-QTL outputs. These targets consume existing Pantry products and do not launch Pantry. Use the same `--tissue` selection for Pantry setup and execution, as described below.
+The last command requests one output from `qtl_extra`; the aggregate stage also generates expression p-values, aFC, and trans-QTL outputs. These targets consume existing Pantry products and do not launch Pantry. Pantry's `--tissue` option uses the shared manifests prepared by `pantry_setup`.
 
 Snakemake builds missing or outdated dependencies for each requested output. To resume processing all configured datasets later, use `python scripts/run_stage.py align` (or the corresponding stage). Without a target, Snakemake uses `default_stage`, initially `align`.
 
@@ -257,7 +256,7 @@ snakemake v5/geno/ratgtex_v5_round11_3.all_rats_exons.vcf.gz \
 
 After the source pass succeeds, `pantry_merge_setup` uses the configured cohort membership to link abundances, counts, junctions, and BAMs into each combined tissue. The tissue pass assembles and normalizes the tissue matrices and runs joint LeafCutter discovery across analysis tissues. For example, `NAcc` contributes its junction files through the links from NAcc1–4. MAJIQ builds one splice graph per analysis tissue.
 
-To pilot NAcc and Brain, use the same `--tissue` arguments for each Pantry stage:
+To process NAcc and Brain, select them with repeated `--tissue` arguments:
 
 ```shell
 python scripts/run_stage.py pantry_setup --tissue NAcc --tissue Brain
@@ -267,9 +266,15 @@ python scripts/run_stage.py pantry_merge_setup --tissue NAcc --tissue Brain
 python scripts/run_stage.py pantry_tissues --tissue NAcc --tissue Brain -n
 ```
 
-The Brain–NAcc pilot uses `project.Brain-NAcc.yml`, `phenotyping.sources.Brain-NAcc.yml`, and its own LeafCutter group. Use the same tissue selection when running the pilot's Pheast stages. When migrating older Pantry results, archive the old phenotype BEDs and Pheast results before rebuilding them with v2 phenotype IDs. Keep the sample-level intermediates for reuse. On the release-wide run, omit `--tissue` so tissues use the release-wide clusters.
+All tissue selections use the same `project.yml` and `phenotyping.sources.yml`. With `--tissue`, setup links BAMs for the selected tissues and their source datasets, and the processing stages request outputs for those selections. You can change the selection between invocations once the needed links are in place. Splicing targets use the release-wide LeafCutter group, so Snakemake can schedule junction extraction for other tissues as a shared dependency. Prepare the corresponding BAM and merge links if those junctions still need to be built. Omit `--tissue` to request the full release.
 
-Each tissue in the shared manifest provides its own `pheast.geno_prefix`, pointing to the PLINK fileset with that tissue's MAF and minor allele count prefilters. Each Pheast stage uses one Snakemake invocation for all tissues in the manifest and requests the outputs for that analysis. `genotypes` also derives the FUSION LD files and SNP list from the configured Brain reference cohort. Keep the LD files and SNP list paired with the release.
+When migrating older Pantry results, archive the old phenotype BEDs and Pheast results before rebuilding them with v2 phenotype IDs. Keep the sample-level intermediates for reuse.
+
+The `pheast` stage requests cis-QTL and TWAS outputs for the selected tissues in one Snakemake invocation. The Slurm profile assigns GPU resources to TensorQTL mapping rules and uses the CPU partition for TWAS. Ready jobs from both analyses can run concurrently within the shared `--jobs` limit. Use `pheast_qtl` or `pheast_twas` to request one analysis.
+
+Pheast fits TWAS weights directly from each tissue’s `pheast.geno_prefix`. The tissue PLINK files retain biallelic variants with MAF ≥ 1% and MAC ≥ 2 in that tissue.
+
+For association testing, `genotypes` builds the FUSION LD reference from all rats in the shared release panel. It retains biallelic hardcalls with MAC ≥ 2 regardless of cohort-wide MAF. Both allele counts can only increase when adding rats to a tissue cohort, so the reference includes every tissue variant. Use the `v5/geno/<panel>.LDREF/RatGTEx_v5.chr` prefix for FUSION. Weight fitting can run independently of LD reference generation.
 
 After Pantry expression phenotyping finishes, run sex concordance from the RatGTEx root:
 

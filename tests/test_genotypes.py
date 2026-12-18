@@ -84,6 +84,30 @@ class GenotypeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Conflicting metadata RFIDs'):
             metadata_sample_ids(self.metadata)
 
+    def test_ld_reference_keeps_rare_doubleton(self):
+        # MAC 2 in 101 diploid rats falls just below the tissue MAF cutoff.
+        config = yaml.safe_load((ROOT / 'config/config.yaml').read_text())
+        panel = config['genotypes']['panel']
+        version = config['version']
+        geno = self.work / version / 'geno'
+        geno.mkdir(parents=True)
+        vcf = self.work / 'rare.vcf'
+        with vcf.open('w') as out:
+            print('##fileformat=VCFv4.2', file=out)
+            print('##contig=<ID=1,length=100>', file=out)
+            print('##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">', file=out)
+            print('#CHROM', 'POS', 'ID', 'REF', 'ALT', 'QUAL', 'FILTER', 'INFO', 'FORMAT',
+                  *(f'rat{i}' for i in range(101)), sep='\t', file=out)
+            for mac in (1, 2, 3):
+                calls = ['0/1'] * mac + ['0/0'] * (101 - mac)
+                print(1, mac, f'chr1:{mac}', 'A', 'G', '.', 'PASS', '.', 'GT', *calls, sep='\t', file=out)
+        self.command(['plink2', '--vcf', str(vcf), '--make-pgen', '--out', str(geno / panel)])
+        target = f'{version}/geno/{panel}.LDREF/RatGTEx_{version}.chr1.bim'
+        self.command(['snakemake', '-s', str(ROOT / 'Snakefile'), '--configfile', str(ROOT / 'config/config.yaml'),
+                      '--cores', '1', '--allowed-rules', 'twas_ld_reference', '--', target])
+        self.assertEqual([line.split()[1] for line in (self.work / target).read_text().splitlines()],
+                         ['chr1:2', 'chr1:3'])
+
     def test_miniature_workflow(self):
         w = self.work
         for folder in ['input', 'ref', 'vtest/samples', 'vtest/ref']:
@@ -115,7 +139,7 @@ class GenotypeTests(unittest.TestCase):
                 records.append(f'{chrom}\t{pos}\t{name}{chrom}\t{ref}\t{alt}\t.\tPASS\tEAF=0.7\tGT:DS\t' + '\t'.join(calls) + '\n')
             vcf.write_text(header + ''.join(records))
             self.command(['plink2', '--vcf', str(vcf), 'dosage=DS', '--make-pgen', '--out', str(w / f'input/chr{chrom}')])
-        config = dict(version='vtest', genotypes=dict(panel='test', ld_reference_tissue='First', source_prefix='input/chr{chrom}', metadata=str(self.metadata), chromosomes=[1, 2]),
+        config = dict(version='vtest', genotypes=dict(panel='test', source_prefix='input/chr{chrom}', metadata=str(self.metadata), chromosomes=[1, 2]),
                       ref_genome='ref/genome.fa', ref_anno='ref/annotation.gtf',
                       tissues={'First': ['First'], 'Second': ['Second']},
                       datasets={name: dict(read_length=100, fastq_path='reads') for name in ['First', 'Second']},
@@ -153,16 +177,13 @@ class GenotypeTests(unittest.TestCase):
         self.assertEqual(rows['chr1:20'].samples['rat_A']['GT'], (1, 1))
         bim = pd.read_csv(w / 'vtest/geno/First/geno.bim', sep=r'\s+', header=None)
         self.assertEqual(set(bim[1]), {'chr1:10', 'chr1:20', 'chr2:10', 'chr2:20'})
-        ld_ids = []
         for chrom in [1, 2]:
-            prefix = w / f'vtest/geno/test.LDREF/First_vtest.chr{chrom}'
+            prefix = w / f'vtest/geno/test.LDREF/RatGTEx_vtest.chr{chrom}'
             ld_bim = pd.read_csv(str(prefix) + '.bim', sep=r'\s+', header=None)
             self.assertEqual(set(ld_bim[0]), {chrom})
-            self.assertEqual(list(ld_bim[1]), list(bim.loc[bim[0] == f'chr{chrom}', 1]))
+            self.assertEqual(list(ld_bim[1]), [f'chr{chrom}:{pos}' for pos in (10, 20, 60)])
             ld_fam = pd.read_csv(str(prefix) + '.fam', sep=r'\s+', header=None)
-            self.assertEqual(list(ld_fam[1]), ['rat_A', 'rat_B'])
-            ld_ids.extend(ld_bim[1])
-        self.assertEqual((w / 'vtest/geno/test.LD_SNPs.txt').read_text().splitlines(), ld_ids)
+            self.assertEqual(list(ld_fam[1]), list(shared['#IID']))
         second_bim = pd.read_csv(w / 'vtest/geno/Second/geno.bim', sep=r'\s+', header=None)
         self.assertEqual(set(second_bim[1]), set(rows))
         for name, expected in [('First', ['rat_A', 'rat_B']), ('Second', ['rat_A', 'rat_B', 'rat_C'])]:

@@ -11,6 +11,8 @@ rule tensorqtl_cis_nominal:
         geno_prefix = "{version}/geno/{tissue}/geno",
         outdir = "{version}/qtl_extra/{tissue}/nominal-{modality}",
         out_prefix = "{tissue}.{modality}",
+    conda:
+        "pheast"
     resources:
         mem_mb = 32000,
         runtime = '12h',
@@ -40,6 +42,8 @@ rule tensorqtl_trans:
         geno_prefix = "{version}/geno/{tissue}/geno",
         outdir = "{version}/qtl_extra/{tissue}",
         out_prefix = "{tissue}.{modality}",
+    conda:
+        "pheast"
     resources:
         mem_mb = lambda w, attempt: 32000 * 2**(attempt-1),
         runtime = '12h',
@@ -79,20 +83,6 @@ rule tensorqtl_all_signif:
             {params.groups_arg} \
             --fdr 0.05
         """
-
-
-rule tensorqtl_all_cis_pvals:
-    """Extract p-values for all tested cis-window SNPs per gene."""
-    input:
-        expand("{{version}}/qtl_extra/{{tissue}}/nominal-{{modality}}/{{tissue}}.{{modality}}.cis_qtl_pairs.chr{chrn}.parquet", chrn=range(1, 21))
-    output:
-        "{version}/qtl_extra/{tissue}/{tissue}.{modality}.cis_qtl_all_pvals.tsv.gz"
-    params:
-        nom_prefix = "{version}/qtl_extra/{tissue}/nominal-{modality}/{tissue}.{modality}"
-    resources:
-        mem_mb = 32000,
-    shell:
-        "python3 scripts/tensorqtl_all_cis_pvals.py {params.nom_prefix} {output}"
 
 
 rule assemble_log_expression:

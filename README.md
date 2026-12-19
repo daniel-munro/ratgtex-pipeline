@@ -15,7 +15,9 @@ The main steps of the pipeline are:
 
 ### Software environment
 
-RatGTEx orchestration requires Python with PyYAML and Snakemake with the Slurm executor plugin. Alignment/QC and supplementary QTL rules also use the tools invoked in `steps/` (including STAR, samtools, bcftools, PLINK, GATK, tensorQTL, pandas, pysam, NumPy, fastparquet, bgzip, and tabix). Use your installed scientific software environment for those rules. Pantry supplies its own environment specifications; see its documentation for phenotyping and Pheast dependencies.
+RatGTEx orchestration requires Python with PyYAML and Snakemake with the Slurm executor plugin. Alignment/QC and supplementary QTL rules also use the tools invoked in `steps/` (including STAR, samtools, bcftools, PLINK, GATK, pandas, pysam, NumPy, fastparquet, bgzip, and tabix). Use your installed scientific software environment for those rules. Pantry supplies its own environment specifications; see its documentation for phenotyping and Pheast dependencies.
+
+For `qtl_extra`, launch Snakemake from the RatGTEx environment with `use-conda: true` in the profile (or `--use-conda`). Snakemake runs `tensorqtl_cis_nominal` and `tensorqtl_trans` in the existing `pheast` Conda environment, which needs tensorQTL and a pandas Parquet engine such as PyArrow. Significant-pair extraction, expression assembly, and aFC use the launch environment.
 
 ### Other software
 
@@ -155,7 +157,7 @@ Then proceed in the order below. General setup assembles **combined-tissue** lis
 | 8 | `pantry_merge_setup` | Link completed source products into the combined tissues. |
 | 9 | `pantry_tissues` | Build tissue phenotypes, shared LeafCutter clusters, and cross-modality BEDs. |
 | 10 | `pheast` | Run cis-QTL mapping and TWAS per tissue with its filtered PLINK fileset. |
-| 11 | `qtl_extra` | Generate significant pairs, expression p-values, aFC, and trans-QTL results after Pheast QTL. |
+| 11 | `qtl_extra` | Generate significant pairs, aFC, and trans-QTL results after Pheast QTL. |
 
 From the RatGTEx repository:
 
@@ -208,7 +210,7 @@ python scripts/run_stage.py pantry_tissues --tissue Brain -n
 snakemake v5/qtl_extra/Brain/Brain.expression.cis_qtl_signif.txt.gz --profile slurm -j10 -n
 ```
 
-The last command requests one output from `qtl_extra`; the aggregate stage also generates expression p-values, aFC, and trans-QTL outputs. These targets consume existing Pantry products and do not launch Pantry. Pantry's `--tissue` option uses the shared manifests prepared by `pantry_setup`.
+The last command requests one output from `qtl_extra`. The aggregate stage also generates aFC and trans-QTL outputs. These targets consume existing Pantry products and do not launch Pantry. Pantry's `--tissue` option uses the shared manifests prepared by `pantry_setup`.
 
 Snakemake builds missing or outdated dependencies for each requested output. To resume processing all configured datasets later, use `python scripts/run_stage.py align` (or the corresponding stage). Without a target, Snakemake uses `default_stage`, initially `align`.
 

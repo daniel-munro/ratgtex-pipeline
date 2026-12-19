@@ -30,7 +30,6 @@ def stage_inputs(stage):
     if stage == 'qtl_extra':
         return (
             expand('{v}/qtl_extra/{tissue}/{tissue}.{modality}.cis_qtl_signif.txt.gz', v=VERSION, tissue=TISSUES, modality=MODALITIES)
-            + expand('{v}/qtl_extra/{tissue}/{tissue}.expression.cis_qtl_all_pvals.tsv.gz', v=VERSION, tissue=TISSUES)
             + expand('{v}/qtl_extra/{tissue}/{tissue}.aFC.tsv', v=VERSION, tissue=TISSUES)
             + expand('{v}/qtl_extra/{tissue}/{tissue}.{modality}.trans_qtl_pairs.txt.gz', v=VERSION, tissue=TISSUES, modality=MODALITIES))
     raise ValueError(f'Unknown top-level stage: {stage}')

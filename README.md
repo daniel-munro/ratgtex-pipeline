@@ -212,6 +212,8 @@ snakemake v5/qtl_extra/Brain/Brain.expression.cis_qtl_signif.txt.gz --profile sl
 
 The last command requests one output from `qtl_extra`. The aggregate stage also generates aFC and trans-QTL outputs. These targets consume existing Pantry products and do not launch Pantry. Pantry's `--tissue` option uses the shared manifests prepared by `pantry_setup`.
 
+TensorQTL writes nominal cis pairs only for chromosomes represented in the selected phenotype BED. After mapping, `tensorqtl_cis_nominal` writes zero-row Parquet files for autosomes absent from the BED index so the significant-pair step can read all 20 partitions. Missing outputs for chromosomes with phenotypes still fail the rule.
+
 Snakemake builds missing or outdated dependencies for each requested output. To resume processing all configured datasets later, use `python scripts/run_stage.py align` (or the corresponding stage). Without a target, Snakemake uses `default_stage`, initially `align`.
 
 ### Sample-quality review after alignment
@@ -256,7 +258,11 @@ snakemake v5/geno/ratgtex_v5_round11_3.all_rats_exons.vcf.gz \
 
 `pantry_setup` generates `v5/pantry/project.yml` for tissue phenotyping and Pheast, and `v5/pantry/phenotyping.sources.yml` for the source pass. The source pass lists the constituent sequencing datasets and targets the sample-level products needed for merging and the unnormalized expression BEDs used by sex QC. Both phenotyping passes invoke Pantry v2 from `pantry.source` and share reference intermediates.
 
-After the source pass succeeds, `pantry_merge_setup` uses the configured cohort membership to link abundances, counts, junctions, and BAMs into each combined tissue. The tissue pass assembles and normalizes the tissue matrices and runs joint LeafCutter discovery across analysis tissues. For example, `NAcc` contributes its junction files through the links from NAcc1–4. MAJIQ builds one splice graph per analysis tissue.
+RNA editing uses the same GRCr8 site reference (`ref/rat_brain.GRCr8.bed`) in all tissues. Setup links the original reviewed STAR BAMs under `intermediate/star_out/` for pileup. For merged tissues the source pass quantifies editing per rat and the merge stage links these counts. Pantry applies coverage and editing-support filters across each analysis tissue, including all its source datasets.
+
+Each retained site is a separate phenotype, grouped by gene for cis-QTL mapping. The tissue output directory includes `RNA_editing.site_to_phenotype.tsv` and `RNA_editing.site_qc.tsv`. The latter records tissue-specific genotype-like flags for review. RNA editing also contributes to the cross-modality BED. Finish phenotyping all tissues before running Pheast because it validates all configured BEDs at startup.
+
+After the source pass succeeds, `pantry_merge_setup` uses the configured cohort membership to link abundances, counts, junctions, editing levels, and BAMs into each combined tissue. The tissue pass assembles and normalizes the tissue matrices and runs joint LeafCutter discovery across analysis tissues. For example, `NAcc` contributes its junction files through the links from NAcc1–4. MAJIQ builds one splice graph per analysis tissue.
 
 To process NAcc and Brain, select them with repeated `--tissue` arguments:
 

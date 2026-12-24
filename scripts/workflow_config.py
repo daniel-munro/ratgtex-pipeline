@@ -33,6 +33,11 @@ def phenotype_config(config, names, root, *, splicing_group=None, cross_modality
         phenotyping['modality_groups'].setdefault(
             producer, dict(producer_options.get(producer, {}), files=[]))['files'].extend(files)
 
+    if 'RNA_editing' in phenotyping['modality_groups']:
+        editing = phenotyping['modality_groups']['RNA_editing']
+        editing['edit_sites_bed'] = str(root / editing['edit_sites_bed'])
+        editing['files'].extend(['RNA_editing.site_to_phenotype.tsv', 'RNA_editing.site_qc.tsv'])
+
     manifest = {'datasets': {}, 'phenotyping': phenotyping}
     samples = version / 'samples'
     for name in names:

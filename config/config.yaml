@@ -49,6 +49,7 @@ modalities:
   expression: { grouped: false, producer: expression }
   intron_retention: { grouped: true, producer: intron_retention }
   isoforms: { grouped: true, producer: expression }
+  RNA_editing: { grouped: true, producer: RNA_editing }
   splicing: { grouped: true, producer: splicing }
   stability: { grouped: false, producer: stability }
 cross_modality: true
@@ -58,6 +59,15 @@ pantry:
   phenotyping:
     fragment_length_mean: 200
     fragment_length_sd: 50
+    modality_groups:
+      RNA_editing:
+        edit_sites_bed: ref/rat_brain.GRCr8.bed
+        edit_sites_min_coverage: 20
+        edit_sites_min_samples: 10
+        edit_sites_min_samples_fraction: 0.1
+        edit_sites_min_edited_reads: 3
+        edit_sites_min_edited_samples: 10
+        edit_sites_cluster: false
   # Sample-level products reused when assembling combined tissues.
   # Add an interface here when enabling another Pantry producer.
   merge_products:
@@ -65,6 +75,7 @@ pantry:
     splicing: ["splicing/{sample}.junc"]
     # The merge stage always links BAMs and indexes. MAJIQ rebuilds per tissue.
     intron_retention: []
+    RNA_editing: ["RNA_editing/edit_levels/{sample}.rnaeditlevel.tsv.gz"]
     stability:
       [
         "stability/{sample}.exonic.counts.txt",

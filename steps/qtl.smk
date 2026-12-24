@@ -18,7 +18,6 @@ rule tensorqtl_cis_nominal:
         runtime = '12h',
     shell:
         """
-        mkdir -p {params.outdir}
         python3 -m tensorqtl \
             {params.geno_prefix} \
             {input.bed} \
@@ -26,6 +25,7 @@ rule tensorqtl_cis_nominal:
             --covariates {input.covar} \
             --output_dir {params.outdir} \
             --mode cis_nominal
+        python3 scripts/complete_nominal_chromosomes.py {input.bed:q} {output:q}
         """
 
 

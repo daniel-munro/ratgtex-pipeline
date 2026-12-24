@@ -115,10 +115,15 @@ def pantry_setup(config, root, tissues=None):
     write_manifest(project / 'project.yml', tissue_config(
         config, release_tissues, root, splicing_group='release'))
     for name, sample_ids in samples.items():
+        intermediate = project / 'phenotyping' / name / 'intermediate'
         for animal in sample_ids:
             for suffix in ['', '.bai']:
                 prepare_link(version / 'star_out' / name / f'{animal}.Aligned.sortedByCoord.out.bam{suffix}',
-                             project / 'phenotyping' / name / 'intermediate' / 'bam' / f'{animal}.bam{suffix}')
+                             intermediate / 'bam' / f'{animal}.bam{suffix}')
+            # Pantry's editing rule consumes the original STAR filename directly.
+            if 'RNA_editing' in config['modalities']:
+                bam = version / 'star_out' / name / f'{animal}.Aligned.sortedByCoord.out.bam'
+                prepare_link(bam, intermediate / 'star_out' / bam.name)
 
 
 def merge_products(config):

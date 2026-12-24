@@ -70,6 +70,7 @@ class StageTests(unittest.TestCase):
         targets = list(run_stage.source_targets(self.config, self.version, sources['datasets']))
         self.assertIn('phenotyping/Second/intermediate/expression/rat2/abundance.tsv', targets)
         self.assertIn('phenotyping/Second/output/unnorm/expression.bed', targets)
+        self.assertIn('phenotyping/Second/intermediate/RNA_editing/edit_levels/rat2.rnaeditlevel.tsv.gz', targets)
         self.assertFalse(any('intron_retention' in target or target.endswith('.bam') for target in targets))
 
         tissues = yaml.safe_load((self.project / 'project.yml').read_text())
@@ -84,6 +85,7 @@ class StageTests(unittest.TestCase):
             self.assertEqual(settings['pheast']['geno_prefix'], str(self.version / 'geno' / name / 'geno'))
         self.assertEqual(tissues['pheast']['chromosomes'], [f'chr{i}' for i in range(1, 21)])
         self.assertNotIn('twas_snps', tissues['pheast'])
+        self.assertTrue(tissues['pheast']['modalities']['RNA_editing']['grouped'])
         self.assertIn('cross_modality', tissues['pheast']['modalities'])
         self.assertEqual(list(tissues['pheast']['analyses']), ['qtl', 'twas'])
         self.assertFalse((self.project / 'Snakefile').exists())
@@ -93,11 +95,26 @@ class StageTests(unittest.TestCase):
         self.prepare_pantry()
         self.assertEqual(manifest.stat().st_mtime_ns, timestamp)
 
+    def test_editing_uses_reviewed_bams_and_shared_manifests(self):
+        self.prepare_pantry()
+        for filename in ['phenotyping.sources.yml', 'project.yml']:
+            manifest = yaml.safe_load((self.project / filename).read_text())
+            editing = manifest['phenotyping']['modality_groups']['RNA_editing']
+            self.assertEqual(editing['edit_sites_bed'], str(self.root / 'ref/rat_brain.GRCr8.bed'))
+            self.assertIn('RNA_editing.site_to_phenotype.tsv', editing['files'])
+            self.assertIn('RNA_editing.site_qc.tsv', editing['files'])
+        for name, animal in [('First', 'rat1'), ('Single', 'rat3')]:
+            bam = f'{animal}.Aligned.sortedByCoord.out.bam'
+            linked = self.project / 'phenotyping' / name / 'intermediate/star_out' / bam
+            self.assertEqual(linked.resolve(), self.version / 'star_out' / name / bam)
+
     def test_merge_links_reuse_and_follow_product_freshness(self):
         self.prepare_pantry()
         self.prepare_products()
         run_stage.pantry_merge_setup(self.config, self.root)
         phenotype = self.project / 'phenotyping'
+        levels = 'intermediate/RNA_editing/edit_levels/rat2.rnaeditlevel.tsv.gz'
+        self.assertEqual((phenotype / 'Combined' / levels).readlink(), phenotype / 'Second' / levels)
         source = phenotype / 'Second/intermediate/stability/rat2.exonic.counts.txt'
         destination = phenotype / 'Combined/intermediate/stability/rat2.exonic.counts.txt'
         self.assertEqual(destination.readlink(), source)
@@ -161,14 +178,17 @@ class StageTests(unittest.TestCase):
                         self.assertEqual({target.split('/')[1] for target in targets}, {'First', 'Second'})
                     if stage == 'pantry_tissues':
                         self.assertIn('phenotyping/Combined/output/expression.bed.gz', targets)
+                        self.assertIn('phenotyping/Combined/output/RNA_editing.site_qc.tsv', targets)
                         self.assertIn('phenotyping/Combined/output/splicing.bed.gz.tbi', targets)
                         self.assertIn('phenotyping/Combined/output/cross_modality.phenotype_groups.txt', targets)
                     if stage == 'pheast_qtl':
                         self.assertIn('pheast/Combined/output/qtl/genotype_qc.tsv', targets)
+                        self.assertIn('pheast/Combined/output/qtl/RNA_editing.cis_qtl.txt.gz', targets)
                         self.assertIn('pheast/Combined/output/qtl/cross_modality.cis_independent_qtl.txt.gz', targets)
                         self.assertTrue(all('/output/qtl/' in target for target in targets))
                     if stage == 'pheast_twas':
                         self.assertIn('pheast/Combined/output/twas/expression.tar.bz2', targets)
+                        self.assertIn('pheast/Combined/output/twas/RNA_editing.tar.bz2', targets)
                         self.assertTrue(all('/output/twas/' in target and 'cross_modality' not in target
                                             for target in targets))
             args.tissue = ['Single', 'Combined']
